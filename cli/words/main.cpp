@@ -115,11 +115,14 @@ int main(int argc, char** argv) {
     });
 
     WordsCli::MarkovOptions markov;
+    std::string markovStartAt{"random"};
     auto* markovCmd = app.add_subcommand("markov", "Generate text with a Markov chain");
     AddMarkovSourceOptions(*markovCmd, markov.source);
     markovCmd->add_option("--model", markov.model, "Saved Markov model (takes the place of corpus options)")
         ->check(CLI::ExistingFile);
-    markovCmd->add_option("--start", markov.generation.start, "Starting context (empty selects one at random)");
+    markovCmd->add_option("--start", markov.generation.start, "Explicit starting context");
+    markovCmd->add_option("--start-at", markovStartAt, "Random context or sentence start")
+        ->check(CLI::IsMember({"random", "sentence"}))->capture_default_str();
     markovCmd->add_option("--max-tokens", markov.generation.maxTokens, "Token limit, including the starting context")
         ->capture_default_str();
     markovCmd->add_option("--count", markov.count, "How many fragments to generate")
@@ -127,6 +130,8 @@ int main(int argc, char** argv) {
     markovCmd->add_option("--seed", markov.seed, "Random seed")->capture_default_str();
     markovCmd->add_flag("--trace", markov.generation.trace, "Show each choice and its candidates");
     markovCmd->callback([&] {
+        markov.generation.startMode = markovStartAt == "sentence"
+            ? Words::MarkovStartMode::Sentence : Words::MarkovStartMode::Random;
         exitCode = WordsCli::Markov(std::cout, std::cerr, markov);
     });
 

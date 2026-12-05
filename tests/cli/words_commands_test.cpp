@@ -91,6 +91,20 @@ TEST_CASE("BuildMarkov saves a model that generates without the original corpus"
     REQUIRE(WordsCli::Markov(out, err, options) == WordsCli::kSuccess);
     CHECK(out.str().find(R"(["пью", "чай", "."])") != std::string::npos);
 
+    options.generation.start.clear();
+    options.generation.startMode = Words::MarkovStartMode::Sentence;
+    out.str("");
+    REQUIRE(WordsCli::Markov(out, err, options) == WordsCli::kSuccess);
+    CHECK(out.str().starts_with("Утро пью чай."));
+
+    options.generation.start = "пью чай.";
+    out.str("");
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
+    CHECK(err.str().find("--start-at sentence cannot be combined with --start") != std::string::npos);
+    CHECK(out.str().empty());
+    err.str("");
+    options.generation.start.clear();
+
     options.generation.maxTokens = 3;
     CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
     CHECK(err.str().find("token limit must be greater than the order") != std::string::npos);

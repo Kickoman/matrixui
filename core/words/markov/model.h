@@ -22,10 +22,13 @@ struct MarkovBuildConfig {
     std::size_t order{2};
 };
 
+enum class MarkovStartMode { Random, Sentence };
+
 struct MarkovGenerationConfig {
     std::string start;
     std::size_t maxTokens{40};
     bool trace{false};
+    MarkovStartMode startMode{MarkovStartMode::Random};
 };
 
 enum class MarkovStopReason { TokenLimit, NoContinuation };
@@ -80,8 +83,26 @@ private:
     std::vector<Row> rows;
 
     friend class MarkovBuilder;
-    friend MarkovGenerationReport GenerateMarkov(
-        const MarkovModel&, XorShift&, const MarkovGenerationConfig&);
+    friend class MarkovGenerator;
+};
+
+class MarkovGenerator {
+public:
+    // The model must outlive the generator and its prepared start contexts.
+    explicit MarkovGenerator(const MarkovModel& model, const MarkovGenerationConfig& config = {});
+    MarkovGenerator(const MarkovModel&&, const MarkovGenerationConfig& = {}) = delete;
+
+    MarkovGenerationReport generate(XorShift& rng) const;
+
+private:
+    void prepareSentenceStarts();
+
+    const MarkovModel& model;
+    std::size_t maxTokens;
+    bool trace;
+    QueryStatus startStatus;
+    const MarkovModel::Row* explicitStart{nullptr};
+    std::vector<std::size_t> sentenceStarts;
 };
 
 MarkovGenerationReport GenerateMarkov(

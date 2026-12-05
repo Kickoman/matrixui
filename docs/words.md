@@ -431,11 +431,25 @@ input option. The order stored in the model determines the starting context
 length. The sample count, seed, length limit and trace settings can vary
 between runs.
 
+Use a sentence start for each random fragment:
+
+```text
+MatrixGui_words markov --model corpus-o2.markov --start-at sentence --seed 42 --count 10
+```
+
+This mode samples uniformly from distinct contexts observed immediately after
+`.`, `?`, `!`, `...` or `…`. A context qualifies if its first
+token is a word and it has a continuation. The candidates come from the
+transition table, so existing saved models work with this option. An intervening
+quotation mark can prevent a context from qualifying. The command reports an
+error if no context qualifies.
+
 | Flag | Default | Description |
 |---|---|---|
 | `--order` | 2 | Number of tokens in the context when building a model |
 | `--count` | 5 | Number of fragments to generate |
-| `--start` | *(empty)* | Starting context of exactly `--order` tokens, including punctuation. An empty value selects a context at random. |
+| `--start` | *(empty)* | Explicit starting context of exactly `--order` tokens, including punctuation |
+| `--start-at` | `random` | Select any random context or use `sentence` for a random sentence start. The latter is mutually exclusive with `--start`. |
 | `--max-tokens` | 40 | Maximum fragment length, including the starting context and punctuation. Generation can end earlier if the context has no continuation. |
 | `--seed` | 1 | Random seed for reproducible generation |
 | `--trace` | off | Print the context, candidate counts and selected token at each step |

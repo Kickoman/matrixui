@@ -10,6 +10,7 @@
 
 #include <sstream>
 #include <limits>
+#include <set>
 
 namespace {
 
@@ -117,6 +118,53 @@ TEST_CASE("Markov rejects a short input and invalid corpus IDs") {
     CHECK_THROWS_AS(Words::MarkovModel::Build(corpus, vocabulary), Words::VocabularyError);
 }
 
+TEST_CASE("Markov sentence starts use observed contexts at orders one and three") {
+    const std::string text = "Она ушла. Вечером пью чай... Утром читаю книгу?! "
+                             "Вечером пью чай! Ночью смотрю фильм… Днём гуляю сам. "
+                             "«Цитата» Потом иду домой.";
+    const std::set<std::string> expected{"Вечером", "Утром", "Ночью", "Днём"};
+    for (const std::size_t order : {1, 3}) {
+        const auto model = Build(text, order);
+        const Words::MarkovGenerator generator(model, {
+            .start = {}, .maxTokens = order + 1, .trace = true,
+            .startMode = Words::MarkovStartMode::Sentence,
+        });
+        XorShift rng(42);
+        XorShift repeatedRng(42);
+        std::set<std::string> seen;
+        for (int i = 0; i < 40; ++i) {
+            const auto report = generator.generate(rng);
+            REQUIRE(report.status.ok);
+            REQUIRE(report.tokens.size() == order + 1);
+            REQUIRE(report.steps.size() == 1);
+            CHECK(report.steps.front().context
+                  == std::vector<std::string>(report.tokens.begin(), report.tokens.begin() + order));
+            CHECK(Print(report) == Print(generator.generate(repeatedRng)));
+            seen.insert(report.tokens.front());
+        }
+        CHECK(seen == expected);
+    }
+}
+
+TEST_CASE("Markov sentence starts report missing continuations and conflicting starts") {
+    XorShift rng(42);
+    const Words::MarkovGenerationConfig config{
+        .start = {}, .startMode = Words::MarkovStartMode::Sentence,
+    };
+    for (const std::string text : {"Она ушла домой", "Она ушла. Последнее"}) {
+        const auto report = Words::GenerateMarkov(Build(text, 1), rng, config);
+        CHECK_FALSE(report.status.ok);
+        CHECK(report.status.message == "no sentence start with a continuation in the Markov model");
+        CHECK(report.tokens.empty());
+    }
+
+    auto conflict = config;
+    conflict.start = "Она";
+    const auto report = Words::GenerateMarkov(Build("Она ушла. Потом вернулась.", 1), rng, conflict);
+    CHECK_FALSE(report.status.ok);
+    CHECK(report.status.message == "--start-at sentence cannot be combined with --start");
+}
+
 TEST_CASE("A loaded Markov model reproduces explicit and random starts and their traces") {
     const auto model = Build("чай. Утро чай. Утро чай. Вечер", 2);
     std::stringstream file;
@@ -136,6 +184,15 @@ TEST_CASE("A loaded Markov model reproduces explicit and random starts and their
             CHECK(Print(restored) == Print(original));
         }
     }
+
+    const Words::MarkovGenerationConfig sentence{
+        .start = {}, .trace = true, .startMode = Words::MarkovStartMode::Sentence,
+    };
+    XorShift originalRng(42);
+    XorShift loadedRng(42);
+    const auto restored = Words::GenerateMarkov(loaded, loadedRng, sentence);
+    REQUIRE(restored.status.ok);
+    CHECK(Print(restored) == Print(Words::GenerateMarkov(model, originalRng, sentence)));
 
     std::ostream broken(nullptr);
     CHECK_THROWS_AS(Words::MarkovModel::Save(broken, model), Words::IoError);

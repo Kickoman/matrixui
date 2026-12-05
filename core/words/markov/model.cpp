@@ -134,39 +134,91 @@ const MarkovModel::Row* MarkovModel::findRow(const std::vector<TWordId>& context
     return row != rows.end() && row->context == context ? &*row : nullptr;
 }
 
-MarkovGenerationReport GenerateMarkov(
-    const MarkovModel& model, XorShift& rng, const MarkovGenerationConfig& config) {
-    if (config.maxTokens <= model.order) {
+MarkovGenerator::MarkovGenerator(const MarkovModel& model, const MarkovGenerationConfig& config)
+    : model(model), maxTokens(config.maxTokens), trace(config.trace) {
+    if (maxTokens <= model.order) {
         throw ConfigError("Markov token limit must be greater than the order");
     }
 
-    MarkovGenerationReport report;
-    const MarkovModel::Row* row = nullptr;
-    if (config.start.empty()) {
-        row = &model.rows[SampleBelow(rng, model.rows.size())];
-    } else {
-        std::vector<TWordId> start;
-        std::istringstream input(config.start);
-        for (std::string fragment; input >> fragment;) {
-            for (const auto token : MarkovDetail::SplitPunctuation(fragment)) {
-                const auto id = model.tokenIds.find(std::string(token));
-                if (id == model.tokenIds.end()) {
-                    report.status = {false, "unknown Markov start token: " + std::string(token)};
-                    return report;
-                }
-                start.push_back(id->second);
+    if (config.startMode == MarkovStartMode::Sentence) {
+        if (!config.start.empty()) {
+            startStatus = {false, "--start-at sentence cannot be combined with --start"};
+        } else {
+            prepareSentenceStarts();
+            if (sentenceStarts.empty()) {
+                startStatus = {false, "no sentence start with a continuation in the Markov model"};
             }
         }
-        if (start.size() != model.order) {
-            report.status = {false, "Markov start must contain exactly "
-                                    + std::to_string(model.order) + " tokens"};
-            return report;
+        return;
+    }
+
+    if (config.start.empty()) {
+        return;
+    }
+    std::vector<TWordId> start;
+    std::istringstream input(config.start);
+    for (std::string fragment; input >> fragment;) {
+        for (const auto token : MarkovDetail::SplitPunctuation(fragment)) {
+            const auto id = model.tokenIds.find(std::string(token));
+            if (id == model.tokenIds.end()) {
+                startStatus = {false, "unknown Markov start token: " + std::string(token)};
+                return;
+            }
+            start.push_back(id->second);
         }
-        row = model.findRow(start);
-        if (row == nullptr) {
-            report.status = {false, "Markov start has no continuation in the corpus"};
-            return report;
+    }
+    if (start.size() != model.order) {
+        startStatus = {false, "Markov start must contain exactly "
+                              + std::to_string(model.order) + " tokens"};
+        return;
+    }
+    explicitStart = model.findRow(start);
+    if (explicitStart == nullptr) {
+        startStatus = {false, "Markov start has no continuation in the corpus"};
+    }
+}
+
+void MarkovGenerator::prepareSentenceStarts() {
+    for (const auto* mark : {".", "!", "?", "...", "…"}) {
+        const auto id = model.tokenIds.find(mark);
+        if (id == model.tokenIds.end()) {
+            continue;
         }
+        const auto matching = std::ranges::equal_range(
+            model.rows, id->second, {}, [](const auto& row) { return row.context.front(); });
+        for (const auto& boundary : matching) {
+            auto context = boundary.context;
+            // Shift off the punctuation. Each edge supplies the last token of an observed start.
+            ShiftContext(context, boundary.transitions.front().next);
+            for (const auto& transition : boundary.transitions) {
+                context.back() = transition.next;
+                if (MarkovDetail::GetPunctuationSpacing(model.tokens[context.front()])
+                    != MarkovDetail::Spacing::Regular) {
+                    continue;
+                }
+                if (const auto* start = model.findRow(context)) {
+                    sentenceStarts.push_back(static_cast<std::size_t>(start - model.rows.data()));
+                }
+            }
+        }
+    }
+    std::ranges::sort(sentenceStarts);
+    const auto duplicates = std::ranges::unique(sentenceStarts);
+    sentenceStarts.erase(duplicates.begin(), duplicates.end());
+}
+
+MarkovGenerationReport MarkovGenerator::generate(XorShift& rng) const {
+    MarkovGenerationReport report;
+    if (!startStatus.ok) {
+        report.status = startStatus;
+        return report;
+    }
+
+    const auto* row = explicitStart;
+    if (!sentenceStarts.empty()) {
+        row = &model.rows[sentenceStarts[SampleBelow(rng, sentenceStarts.size())]];
+    } else if (row == nullptr) {
+        row = &model.rows[SampleBelow(rng, model.rows.size())];
     }
 
     auto context = row->context;
@@ -174,7 +226,7 @@ MarkovGenerationReport GenerateMarkov(
         report.tokens.push_back(model.tokens[id]);
     }
 
-    while (row != nullptr && report.tokens.size() < config.maxTokens) {
+    while (row != nullptr && report.tokens.size() < maxTokens) {
         auto roll = SampleBelow(rng, row->total);
         auto chosen = row->transitions.begin();
         while (roll >= chosen->count) {
@@ -182,7 +234,7 @@ MarkovGenerationReport GenerateMarkov(
             ++chosen;
         }
         const auto next = chosen->next;
-        if (config.trace) {
+        if (trace) {
             auto& step = report.steps.emplace_back();
             step.context.reserve(context.size());
             for (const auto id : context) {
@@ -199,9 +251,14 @@ MarkovGenerationReport GenerateMarkov(
         row = model.findRow(context);
     }
 
-    report.stopReason = report.tokens.size() == config.maxTokens
+    report.stopReason = report.tokens.size() == maxTokens
         ? MarkovStopReason::TokenLimit : MarkovStopReason::NoContinuation;
     return report;
+}
+
+MarkovGenerationReport GenerateMarkov(
+    const MarkovModel& model, XorShift& rng, const MarkovGenerationConfig& config) {
+    return MarkovGenerator(model, config).generate(rng);
 }
 
 }  // namespace Words

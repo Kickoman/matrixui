@@ -315,9 +315,10 @@ void RunMarkov(std::ostream& out, const MarkovOptions& options) {
         throw Words::ConfigError("Markov count must be positive");
     }
     const auto model = ResolveMarkovModel(options);
+    const Words::MarkovGenerator generator(model, options.generation);
     XorShift rng(options.seed);
     for (std::size_t i = 0; i < options.count; ++i) {
-        const auto report = Words::GenerateMarkov(model, rng, options.generation);
+        const auto report = generator.generate(rng);
         if (!report.status.ok) {
             throw Words::Error(report.status.message);
         }
