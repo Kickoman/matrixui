@@ -33,6 +33,7 @@ MatrixGui_words neighbours --vocabulary built.voc --embeddings emb.bin --word ki
 | `core/words/data/` | Raw-dump survey; the vocabulary, corpus and embedding matrix, and their file formats | [README](../core/words/data/README.md) |
 | `core/words/train/` | Samplers, the SGNS model, the trainer | [README](../core/words/train/README.md) |
 | `core/words/query/` | Nearest neighbours, expressions, the evaluation benchmarks | [README](../core/words/query/README.md) |
+| `core/words/markov/` | Markov transition counts and text generation | [Markov text generation](#markov-text-generation) |
 | `core/words/report/` | **All** console formatting | [README](../core/words/report/README.md) |
 | `cli/words/` | Subcommand option structs and bodies (the `matrixgui_cli_words` library) | [README](../cli/words/README.md) |
 | `gui/words/` | The Qt Words mode: controller, three tabs, config editor | [README](../gui/words/README.md) |
@@ -392,6 +393,34 @@ mid-stream. That is the right trade for a wiki-scale corpus, but it means
 corpus. It is a fixed floor, not a leak.
 
 </details>
+
+## Markov text generation
+
+```text
+MatrixGui_words markov --input-file corpus.txt --order 2 --seed 42 --trace
+MatrixGui_words markov --vocabulary built.voc --corpus built.cor --start "чай."
+```
+
+The command builds a model in memory, then generates text from transition
+counts. The order is the number of preceding tokens used to choose the next
+token. Words and common punctuation are separate tokens, so the model can
+learn what follows a full stop. Whitespace, including line breaks, separates
+input text into fragments for tokenization. The chain continues across it.
+
+Use either raw text or a matching vocabulary and corpus. The encoded source
+keeps punctuation attached to any vocabulary entries it retained. The
+Markov builder splits these entries into tokens as it reads them. Use
+`--min-count 1` and `--prune-threshold 0` when building the vocabulary to
+preserve every input token for a comparison with the raw text.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--order` | 2 | Number of tokens in the context |
+| `--count` | 5 | Number of fragments to generate |
+| `--start` | *(empty)* | Starting context of exactly `--order` tokens, including punctuation. An empty value selects a context at random. |
+| `--max-tokens` | 40 | Maximum fragment length, including the starting context and punctuation. Generation can end earlier if the context has no continuation. |
+| `--seed` | 1 | Random seed for reproducible generation |
+| `--trace` | off | Print the context, candidate counts and selected token at each step |
 
 ## Configuration
 

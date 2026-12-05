@@ -17,6 +17,7 @@ add_executable(MatrixGui_tests
     words/config_test.cpp
     words/inspect_test.cpp
     words/queries_test.cpp
+    words/markov_test.cpp
 
     nn/neural_network_test.cpp
 

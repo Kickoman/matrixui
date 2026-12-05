@@ -1,8 +1,8 @@
-# `core/words` — word embeddings
+# `core/words` — word embeddings and text generation
 
-Skip-gram with negative sampling (SGNS), trained from a plain text dump. This
-folder is the whole pipeline; `cli/words/` and `gui/words/` are two front
-ends over it, and neither adds logic of its own.
+This library implements skip-gram with negative sampling (SGNS) and Markov
+text generation. The Words CLI exposes both pipelines, and the Words GUI
+exposes the embeddings pipeline.
 
 Narrative documentation — pipeline diagram, CLI reference, the error model, how
 training behaves — lives in [`docs/words.md`](../../docs/words.md). The README
@@ -13,11 +13,12 @@ guarantees, and what will bite you.
 
 | Folder | Stage | README |
 |---|---|---|
-| *(this root)* | Configuration and the exception taxonomy — needed by all four folders | below |
+| *(this root)* | Configuration and the exception taxonomy | below |
 | `data/` | Survey a raw dump; build and persist the vocabulary, the corpus, the embedding matrix and the character n-grams | [`data/README.md`](data/README.md) |
 | `train/` | Turn a corpus into embeddings: samplers, the SGNS model, the trainer | [`train/README.md`](train/README.md) |
 | `query/` | Use trained embeddings: nearest neighbours, expressions, benchmarks | [`query/README.md`](query/README.md) |
-| `report/` | Render the structs the other three return, to a `std::ostream` | [`report/README.md`](report/README.md) |
+| `markov/` | Build transition counts from text or an encoded corpus and generate text | [Markov text generation](../../docs/words.md#markov-text-generation) |
+| `report/` | Render result structs to a `std::ostream` | [`report/README.md`](report/README.md) |
 
 ```
 raw text ──inspect───────────────> CorpusStatistics       (data)
@@ -43,14 +44,14 @@ everything may be printed, nothing may call a printer — with one deliberate
 exception, `train/trainer.cpp`, which prints its own banner and progress ticks.
 
 ```
-config.h  error.h  data/types.h                       no words dependencies
+config.h  error.h  data/types.h  query/status.h       no words dependencies
 data/inspect.h
 data/corpus.h  data/embeddings.h  data/vocabulary.h
 data/subwords.h
 train/negativesampler.h  train/subsampler.h  train/windowsampler.h
 query/similarity.h  train/model.h
 query/expressions.h  query/evaluate.h  train/trainer.h
-query/queries.h
+query/queries.h  markov/model.h
 ```
 
 `Vocabulary` is forward-declared rather than included by eleven headers, so

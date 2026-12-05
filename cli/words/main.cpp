@@ -6,7 +6,7 @@
 #include <iostream>
 
 int main(int argc, char** argv) {
-    CLI::App app{"Words embedder"};
+    CLI::App app{"Word embeddings and text generation"};
     app.require_subcommand(1);
 
     int exitCode = WordsCli::kSuccess;
@@ -89,6 +89,27 @@ int main(int argc, char** argv) {
         ->check(CLI::IsMember({"auto", "mmap", "load"}))->capture_default_str();
     trainCmd->callback([&] {
         exitCode = WordsCli::Train(std::cout, std::cerr, train);
+    });
+
+    WordsCli::MarkovOptions markov;
+    auto* markovCmd = app.add_subcommand("markov", "Generate text with a Markov chain");
+    markovCmd->add_option("--input-file", markov.input, "Raw text file")
+        ->check(CLI::ExistingFile);
+    markovCmd->add_option("--vocabulary", markov.vocabulary, "Built vocabulary (with --corpus)")
+        ->check(CLI::ExistingFile);
+    markovCmd->add_option("--corpus", markov.corpus, "Built corpus (with --vocabulary)")
+        ->check(CLI::ExistingFile);
+    markovCmd->add_option("--order", markov.build.order, "Context length in tokens")
+        ->capture_default_str();
+    markovCmd->add_option("--start", markov.generation.start, "Starting context (empty selects one at random)");
+    markovCmd->add_option("--max-tokens", markov.generation.maxTokens, "Token limit, including the starting context")
+        ->capture_default_str();
+    markovCmd->add_option("--count", markov.count, "How many fragments to generate")
+        ->capture_default_str();
+    markovCmd->add_option("--seed", markov.seed, "Random seed")->capture_default_str();
+    markovCmd->add_flag("--trace", markov.generation.trace, "Show each choice and its candidates");
+    markovCmd->callback([&] {
+        exitCode = WordsCli::Markov(std::cout, std::cerr, markov);
     });
 
     WordsCli::NeighboursOptions neighbours;

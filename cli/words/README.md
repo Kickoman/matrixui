@@ -83,8 +83,8 @@ a report struct the GUI would ever render.
 ## Errors and exit codes
 
 The bodies do not catch; they signal failure by throwing `Words::Error` or
-`Io::Error`. The `Guarded` wrapper in `commands.cpp` catches once for all
-eleven commands, prints the `error: ` / `internal error: ` line to `err`, and
+`Io::Error`. The `Guarded` wrapper in `commands.cpp` catches these errors,
+prints the `error: ` / `internal error: ` line to `err`, and
 returns the code. The constants live in `commands.h`; `main` keeps only the
 `CLI::ParseError` catch, exactly like the classifier and generator CLIs.
 

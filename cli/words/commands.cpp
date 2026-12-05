@@ -1,16 +1,19 @@
 #include "cli/words/commands.h"
 
 #include "core/lib/file_stream.h"
+#include "core/lib/random.h"
 
 #include "core/words/error.h"
 
 #include "core/words/data/corpus.h"
 #include "core/words/data/embeddings.h"
 #include "core/words/data/subwords.h"
+#include "core/words/markov/model.h"
 #include "core/words/query/evaluate.h"
 #include "core/words/query/queries.h"
 #include "core/words/report/evaluate_report.h"
 #include "core/words/report/inspect_report.h"
+#include "core/words/report/markov_report.h"
 #include "core/words/report/query_report.h"
 #include "core/words/query/similarity.h"
 #include "core/words/data/inspect.h"
@@ -182,6 +185,42 @@ void RunTrain(std::ostream& out, const TrainOptions& options) {
     }
 }
 
+Words::MarkovModel BuildMarkov(const MarkovOptions& options) {
+    const bool hasText = !options.input.empty();
+    const bool hasVocabulary = !options.vocabulary.empty();
+    const bool hasCorpus = !options.corpus.empty();
+    if (hasVocabulary != hasCorpus || hasText == hasCorpus) {
+        throw Words::ConfigError("provide --input-file or both --vocabulary and --corpus");
+    }
+    if (hasText) {
+        return Io::ReadFile(options.input, [&](std::istream& file) {
+            return Words::MarkovModel::Build(file, options.build);
+        });
+    }
+
+    const auto vocabulary = ReadVocabulary(options.vocabulary);
+    const auto corpus = Words::Corpus::Open(options.corpus);
+    return Words::MarkovModel::Build(corpus, vocabulary, options.build);
+}
+
+void RunMarkov(std::ostream& out, const MarkovOptions& options) {
+    if (options.count == 0) {
+        throw Words::ConfigError("Markov count must be positive");
+    }
+    if (options.generation.maxTokens <= options.build.order) {
+        throw Words::ConfigError("Markov token limit must be greater than the order");
+    }
+    const auto model = BuildMarkov(options);
+    XorShift rng(options.seed);
+    for (std::size_t i = 0; i < options.count; ++i) {
+        const auto report = Words::GenerateMarkov(model, rng, options.generation);
+        if (!report.status.ok) {
+            throw Words::Error(report.status.message);
+        }
+        Words::PrintMarkovReport(out, report);
+    }
+}
+
 void RunNeighbours(std::ostream& out, const NeighboursOptions& options) {
     const auto vocabulary = ReadVocabulary(options.vocabulary);
     const auto index = ReadEmbeddings(options.embeddings);
@@ -305,6 +344,10 @@ int LoadCorpus(std::ostream& out, std::ostream& err, const LoadCorpusOptions& op
 
 int Train(std::ostream& out, std::ostream& err, const TrainOptions& options) {
     return Guarded(err, [&] { RunTrain(out, options); });
+}
+
+int Markov(std::ostream& out, std::ostream& err, const MarkovOptions& options) {
+    return Guarded(err, [&] { RunMarkov(out, options); });
 }
 
 int Neighbours(std::ostream& out, std::ostream& err, const NeighboursOptions& options) {

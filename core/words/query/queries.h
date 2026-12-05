@@ -3,6 +3,7 @@
 #include "core/words/data/subwords.h"
 #include "core/words/query/expressions.h"
 #include "core/words/query/similarity.h"
+#include "core/words/query/status.h"
 #include "core/words/data/types.h"
 
 #include <span>
@@ -13,11 +14,6 @@
 namespace Words {
 
 class Vocabulary;
-
-struct QueryStatus {
-    bool ok{true};
-    std::string message;
-};
 
 struct ScoredWord {
     TWordId id{0};

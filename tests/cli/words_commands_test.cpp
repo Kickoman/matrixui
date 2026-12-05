@@ -13,6 +13,40 @@
 #include <sstream>
 #include <string>
 
+TEST_CASE("Markov generates from raw text and rejects conflicting or incomplete inputs") {
+    Tests::TempDir dir;
+    WordsCli::MarkovOptions options;
+    options.input = dir.write("corpus.txt", "чай.\nУтро");
+    options.count = 1;
+    options.generation.start = "чай.";
+    options.generation.trace = true;
+
+    std::ostringstream out, err;
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kSuccess);
+    CHECK(err.str().empty());
+    CHECK(out.str().starts_with("чай. Утро\n"));
+    CHECK(out.str().find("[\"чай\", \".\"] -> \"Утро\" (\"Утро\": 1)") != std::string::npos);
+    CHECK(out.str().find("stopped: no continuation") != std::string::npos);
+
+    out.str("");
+    options.generation.start = "кофе.";
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
+    CHECK(err.str().find("unknown Markov start token") != std::string::npos);
+    CHECK(out.str().empty());
+
+    err.str("");
+    options.vocabulary = dir.file("built.voc");
+    options.corpus = dir.file("built.cor");
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
+    CHECK(err.str().find("provide --input-file or both --vocabulary and --corpus") != std::string::npos);
+
+    err.str("");
+    options.input.clear();
+    options.corpus.clear();
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
+    CHECK(err.str().find("provide --input-file or both --vocabulary and --corpus") != std::string::npos);
+}
+
 TEST_CASE("LoadVocabulary maps an unreadable file to the failure code") {
     Tests::TempDir dir;
     WordsCli::LoadVocabularyOptions options;

@@ -2,8 +2,10 @@
 
 #include "core/words/config.h"
 #include "core/words/data/vocabulary.h"
+#include "core/words/markov/model.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -50,6 +52,16 @@ struct NeighboursOptions {
     std::filesystem::path subwords;
     std::string word;
     std::size_t count{10};
+};
+
+struct MarkovOptions {
+    std::filesystem::path input;
+    std::filesystem::path vocabulary;
+    std::filesystem::path corpus;
+    Words::MarkovBuildConfig build;
+    Words::MarkovGenerationConfig generation;
+    std::size_t count{5};
+    std::uint64_t seed{1};
 };
 
 struct EvaluateOptions {
