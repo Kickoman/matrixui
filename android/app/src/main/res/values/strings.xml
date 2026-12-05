@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Labels in the UI are Belarusian in Latin script, as in the design and in
+         the project README. Screen strings live next to the screens; this file
+         only carries what the platform reads. -->
+    <string name="app_name">MatrixGui</string>
+</resources>

@@ -1,0 +1,16 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8757d19..e7e9e56 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -7,7 +7,10 @@ if(NOT CMAKE_BUILD_TYPE)
+ endif()
+ 
+ set(CMAKE_CXX_FLAGS_DEBUG "-g")
+-if(NOT EMSCRIPTEN)
++# -march=native is a host-tuning flag: it is rejected outright by the NDK's
++# aarch64 clang, so the cross-compiled targets keep the plain release flags
++# (Eigen picks up NEON on arm64 by itself).
++if(NOT EMSCRIPTEN AND NOT ANDROID)
+     set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
+ endif()
+ 

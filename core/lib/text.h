@@ -2,7 +2,11 @@
 
 #include <charconv>
 #include <cstddef>
+#include <ios>
+#include <limits>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -38,6 +42,29 @@ std::vector<std::string> Split(std::string_view text, std::string_view separator
 // and no token comes out empty. what a vocabulary lookup wants.
 std::vector<std::string> SplitWords(std::string_view text);
 
+// libc++ ships std::from_chars for integers only; see core/lib/README.md.
+template <typename T>
+concept HasFromChars = requires(const char* first, const char* last, T& value) {
+    std::from_chars(first, last, value);
+};
+
+template <typename T>
+std::optional<T> ParseNonFinite(std::string_view text) {
+    const bool negative = !text.empty() && text.front() == '-';
+    if (negative) {
+        text.remove_prefix(1);
+    }
+    const std::string lowered = ToLower(std::string(text));
+    if (lowered == "inf" || lowered == "infinity") {
+        const T infinity = std::numeric_limits<T>::infinity();
+        return negative ? -infinity : infinity;
+    }
+    if (lowered == "nan") {
+        return std::numeric_limits<T>::quiet_NaN();
+    }
+    return std::nullopt;
+}
+
 // nullopt unless the whole text, once trimmed, is one number. a leading '+' is
 // allowed, which std::from_chars rejects on its own.
 template <typename T>
@@ -54,11 +81,27 @@ std::optional<T> ParseNumber(std::string_view text) {
     }
 
     T value{};
-    const auto [ptr, ec] = std::from_chars(number.data(), number.data() + number.size(), value);
-    if (ec != std::errc{} || ptr != number.data() + number.size()) {
-        return std::nullopt;
+    if constexpr (HasFromChars<T>) {
+        const auto [ptr, ec] = std::from_chars(number.data(), number.data() + number.size(), value);
+        if (ec != std::errc{} || ptr != number.data() + number.size()) {
+            return std::nullopt;
+        }
+        return value;
+    } else {
+        if (number.find_first_of("xX") != std::string_view::npos) {
+            return std::nullopt;
+        }
+        if (const auto special = ParseNonFinite<T>(number)) {
+            return special;
+        }
+        std::istringstream stream{std::string(number)};
+        stream.imbue(std::locale::classic());
+        stream >> value;
+        if (stream.fail() || stream.get() != std::char_traits<char>::eof()) {
+            return std::nullopt;
+        }
+        return value;
     }
-    return value;
 }
 
 }  // namespace Text
