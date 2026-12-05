@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace WordsCli {
@@ -54,11 +55,21 @@ struct NeighboursOptions {
     std::size_t count{10};
 };
 
-struct MarkovOptions {
+struct MarkovSourceOptions {
     std::filesystem::path input;
     std::filesystem::path vocabulary;
     std::filesystem::path corpus;
-    Words::MarkovBuildConfig build;
+    std::optional<std::size_t> order;
+};
+
+struct BuildMarkovOptions {
+    MarkovSourceOptions source;
+    std::filesystem::path output;
+};
+
+struct MarkovOptions {
+    MarkovSourceOptions source;
+    std::filesystem::path model;
     Words::MarkovGenerationConfig generation;
     std::size_t count{5};
     std::uint64_t seed{1};

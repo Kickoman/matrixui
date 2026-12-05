@@ -401,7 +401,7 @@ MatrixGui_words markov --input-file corpus.txt --order 2 --seed 42 --trace
 MatrixGui_words markov --vocabulary built.voc --corpus built.cor --start "чай."
 ```
 
-The command builds a model in memory, then generates text from transition
+These examples build a model in memory, then generate text from transition
 counts. The order is the number of preceding tokens used to choose the next
 token. Words and common punctuation are separate tokens, so the model can
 learn what follows a full stop. Whitespace, including line breaks, separates
@@ -413,9 +413,27 @@ Markov builder splits these entries into tokens as it reads them. Use
 `--min-count 1` and `--prune-threshold 0` when building the vocabulary to
 preserve every input token for a comparison with the raw text.
 
+For repeated generation from a large corpus, build and save a model once:
+
+```text
+MatrixGui_words buildmarkov --input-file corpus.txt --order 2 --output-file corpus-o2.markov
+MatrixGui_words markov --model corpus-o2.markov --seed 42 --count 10 --trace
+```
+
+Both corpus input forms work with **buildmarkov**. An existing output file is
+replaced after the new model has been written successfully. The saved model
+holds its own token dictionary, context order and transition counts, so it
+can be loaded without the original corpus. The finished model is loaded into
+RAM. Build a separate model file for each order you want to use.
+
+When generating from a saved model, supply **--model** on its own as the
+input option. The order stored in the model determines the starting context
+length. The sample count, seed, length limit and trace settings can vary
+between runs.
+
 | Flag | Default | Description |
 |---|---|---|
-| `--order` | 2 | Number of tokens in the context |
+| `--order` | 2 | Number of tokens in the context when building a model |
 | `--count` | 5 | Number of fragments to generate |
 | `--start` | *(empty)* | Starting context of exactly `--order` tokens, including punctuation. An empty value selects a context at random. |
 | `--max-tokens` | 40 | Maximum fragment length, including the starting context and punctuation. Generation can end earlier if the context has no continuation. |

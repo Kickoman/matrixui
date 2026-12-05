@@ -20,6 +20,7 @@ int BuildCorpus(std::ostream& out, std::ostream& err, const BuildCorpusOptions& 
 int LoadCorpus(std::ostream& out, std::ostream& err, const LoadCorpusOptions& options);
 
 int Train(std::ostream& out, std::ostream& err, const TrainOptions& options);
+int BuildMarkov(std::ostream& out, std::ostream& err, const BuildMarkovOptions& options);
 int Markov(std::ostream& out, std::ostream& err, const MarkovOptions& options);
 int Neighbours(std::ostream& out, std::ostream& err, const NeighboursOptions& options);
 int Evaluate(std::ostream& out, std::ostream& err, const EvaluateOptions& options);

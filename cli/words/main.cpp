@@ -5,6 +5,21 @@
 
 #include <iostream>
 
+namespace {
+
+void AddMarkovSourceOptions(CLI::App& command, WordsCli::MarkovSourceOptions& source) {
+    command.add_option("--input-file", source.input, "Raw text file")
+        ->check(CLI::ExistingFile);
+    command.add_option("--vocabulary", source.vocabulary, "Built vocabulary (with --corpus)")
+        ->check(CLI::ExistingFile);
+    command.add_option("--corpus", source.corpus, "Built corpus (with --vocabulary)")
+        ->check(CLI::ExistingFile);
+    command.add_option("--order", source.order, "Context length in tokens when building a model")
+        ->default_str(std::to_string(Words::MarkovBuildConfig{}.order));
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     CLI::App app{"Word embeddings and text generation"};
     app.require_subcommand(1);
@@ -91,16 +106,19 @@ int main(int argc, char** argv) {
         exitCode = WordsCli::Train(std::cout, std::cerr, train);
     });
 
+    WordsCli::BuildMarkovOptions buildMarkov;
+    auto* buildMarkovCmd = app.add_subcommand("buildmarkov", "Build and save a Markov model");
+    AddMarkovSourceOptions(*buildMarkovCmd, buildMarkov.source);
+    buildMarkovCmd->add_option("--output-file", buildMarkov.output, "Where to save the model")->required();
+    buildMarkovCmd->callback([&] {
+        exitCode = WordsCli::BuildMarkov(std::cout, std::cerr, buildMarkov);
+    });
+
     WordsCli::MarkovOptions markov;
     auto* markovCmd = app.add_subcommand("markov", "Generate text with a Markov chain");
-    markovCmd->add_option("--input-file", markov.input, "Raw text file")
+    AddMarkovSourceOptions(*markovCmd, markov.source);
+    markovCmd->add_option("--model", markov.model, "Saved Markov model (takes the place of corpus options)")
         ->check(CLI::ExistingFile);
-    markovCmd->add_option("--vocabulary", markov.vocabulary, "Built vocabulary (with --corpus)")
-        ->check(CLI::ExistingFile);
-    markovCmd->add_option("--corpus", markov.corpus, "Built corpus (with --vocabulary)")
-        ->check(CLI::ExistingFile);
-    markovCmd->add_option("--order", markov.build.order, "Context length in tokens")
-        ->capture_default_str();
     markovCmd->add_option("--start", markov.generation.start, "Starting context (empty selects one at random)");
     markovCmd->add_option("--max-tokens", markov.generation.maxTokens, "Token limit, including the starting context")
         ->capture_default_str();

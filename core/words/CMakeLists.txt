@@ -18,6 +18,7 @@ add_library(matrixgui_words ${MATRIXGUI_LIB_TYPE}
     query/evaluate.cpp
 
     markov/model.cpp
+    markov/model_io.cpp
     markov/tokenization.cpp
 
     report/inspect_report.cpp

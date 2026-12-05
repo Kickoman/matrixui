@@ -16,7 +16,7 @@
 TEST_CASE("Markov generates from raw text and rejects conflicting or incomplete inputs") {
     Tests::TempDir dir;
     WordsCli::MarkovOptions options;
-    options.input = dir.write("corpus.txt", "чай.\nУтро");
+    options.source.input = dir.write("corpus.txt", "чай.\nУтро");
     options.count = 1;
     options.generation.start = "чай.";
     options.generation.trace = true;
@@ -35,16 +35,97 @@ TEST_CASE("Markov generates from raw text and rejects conflicting or incomplete 
     CHECK(out.str().empty());
 
     err.str("");
-    options.vocabulary = dir.file("built.voc");
-    options.corpus = dir.file("built.cor");
+    options.source.vocabulary = dir.file("built.voc");
+    options.source.corpus = dir.file("built.cor");
     CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
     CHECK(err.str().find("provide --input-file or both --vocabulary and --corpus") != std::string::npos);
 
     err.str("");
-    options.input.clear();
-    options.corpus.clear();
+    options.source.input.clear();
+    options.source.corpus.clear();
     CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
     CHECK(err.str().find("provide --input-file or both --vocabulary and --corpus") != std::string::npos);
+}
+
+TEST_CASE("BuildMarkov saves a model that generates without the original corpus") {
+    Tests::TempDir dir;
+    const auto text = dir.write("corpus.txt", "пью чай.\nУтро пью чай. Вечер");
+    const auto model = dir.file("model.markov");
+    WordsCli::BuildMarkovOptions build;
+    build.source.order = 3;
+    build.output = model;
+    std::ostringstream out, err;
+    SUBCASE("raw text") {
+        build.source.input = text;
+        REQUIRE(WordsCli::BuildMarkov(out, err, build) == WordsCli::kSuccess);
+    }
+    SUBCASE("encoded corpus") {
+        WordsCli::BuildVocabularyOptions vocabulary;
+        vocabulary.input = text;
+        vocabulary.output = dir.file("built.voc");
+        vocabulary.minCount = 1;
+        REQUIRE(WordsCli::BuildVocabulary(out, err, vocabulary) == WordsCli::kSuccess);
+
+        WordsCli::BuildCorpusOptions corpus;
+        corpus.input = text;
+        corpus.vocabulary = vocabulary.output;
+        corpus.output = dir.file("built.cor");
+        REQUIRE(WordsCli::BuildCorpus(out, err, corpus) == WordsCli::kSuccess);
+
+        build.source.vocabulary = vocabulary.output;
+        build.source.corpus = corpus.output;
+        REQUIRE(WordsCli::BuildMarkov(out, err, build) == WordsCli::kSuccess);
+        REQUIRE(std::filesystem::remove(corpus.output));
+        REQUIRE(std::filesystem::remove(vocabulary.output));
+    }
+    REQUIRE(std::filesystem::remove(text));
+    CHECK(err.str().empty());
+    CHECK(out.str().find("saved Markov model") != std::string::npos);
+
+    WordsCli::MarkovOptions options;
+    options.model = model;
+    options.generation.start = "пью чай.";
+    options.generation.trace = true;
+    options.count = 1;
+    out.str("");
+    REQUIRE(WordsCli::Markov(out, err, options) == WordsCli::kSuccess);
+    CHECK(out.str().find(R"(["пью", "чай", "."])") != std::string::npos);
+
+    options.generation.maxTokens = 3;
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
+    CHECK(err.str().find("token limit must be greater than the order") != std::string::npos);
+
+    err.str("");
+    options.source.order = 2;
+    CHECK(WordsCli::Markov(out, err, options) == WordsCli::kFailure);
+    CHECK(err.str().find("--model cannot be combined") != std::string::npos);
+}
+
+TEST_CASE("BuildMarkov preserves an input or existing model on failure") {
+    Tests::TempDir dir;
+    const auto text = dir.write("corpus.txt", "a b c");
+    const auto model = dir.write("model.markov", "previous data");
+    WordsCli::BuildMarkovOptions build;
+    build.source.input = text;
+
+    std::ostringstream out, err;
+    build.output = text;
+    CHECK(WordsCli::BuildMarkov(out, err, build) == WordsCli::kFailure);
+    CHECK(err.str().find("output file is also an input") != std::string::npos);
+
+    build.output = model;
+    build.source.order = 3;
+    CHECK(WordsCli::BuildMarkov(out, err, build) == WordsCli::kFailure);
+    CHECK(Io::ReadFile(model, [](std::istream& in) {
+        std::string contents;
+        std::getline(in, contents);
+        return contents;
+    }) == "previous data");
+    CHECK(out.str().empty());
+
+    build.source.order = 1;
+    REQUIRE(WordsCli::BuildMarkov(out, err, build) == WordsCli::kSuccess);
+    CHECK(Io::ReadFile(model, Words::MarkovModel::Load, std::ios::binary).getOrder() == 1);
 }
 
 TEST_CASE("LoadVocabulary maps an unreadable file to the failure code") {

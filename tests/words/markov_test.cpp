@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "core/lib/random.h"
+#include "core/lib/write.h"
 #include "core/words/data/corpus.h"
 #include "core/words/data/vocabulary.h"
 #include "core/words/error.h"
@@ -8,6 +9,7 @@
 #include "core/words/report/markov_report.h"
 
 #include <sstream>
+#include <limits>
 
 namespace {
 
@@ -113,4 +115,66 @@ TEST_CASE("Markov rejects a short input and invalid corpus IDs") {
     const auto vocabulary = Words::Vocabulary::Build(input, 1, 0);
     const Words::Corpus corpus(Words::TCorpus{0, 1, 2});
     CHECK_THROWS_AS(Words::MarkovModel::Build(corpus, vocabulary), Words::VocabularyError);
+}
+
+TEST_CASE("A loaded Markov model reproduces explicit and random starts and their traces") {
+    const auto model = Build("чай. Утро чай. Утро чай. Вечер", 2);
+    std::stringstream file;
+    Words::MarkovModel::Save(file, model);
+    const auto loaded = Words::MarkovModel::Load(file);
+    CHECK(loaded.getOrder() == 2);
+
+    for (const std::string start : {"", "чай."}) {
+        const Words::MarkovGenerationConfig config{.start = start, .trace = true};
+        XorShift originalRng(42);
+        XorShift loadedRng(42);
+        for (int i = 0; i < 5; ++i) {
+            const auto original = Words::GenerateMarkov(model, originalRng, config);
+            const auto restored = Words::GenerateMarkov(loaded, loadedRng, config);
+            REQUIRE(restored.status.ok);
+            CHECK(restored.stopReason == original.stopReason);
+            CHECK(Print(restored) == Print(original));
+        }
+    }
+
+    std::ostream broken(nullptr);
+    CHECK_THROWS_AS(Words::MarkovModel::Save(broken, model), Words::IoError);
+}
+
+TEST_CASE("Markov model loading rejects malformed or truncated files") {
+    std::stringstream file;
+    Words::MarkovModel::Save(file, Build("a b a c", 1));
+    const auto bytes = file.str();
+    REQUIRE(bytes.starts_with("WMRK"));
+    for (std::size_t length = 0; length < bytes.size(); ++length) {
+        std::istringstream input(bytes.substr(0, length));
+        CHECK_THROWS_AS(Words::MarkovModel::Load(input), Words::IoError);
+    }
+
+    const auto reject = [&]<typename T>(const std::size_t offset, const T value) {
+        std::stringstream corrupted(bytes);
+        corrupted.seekp(offset);
+        WriteBinaryLE(corrupted, value);
+        CHECK_THROWS_AS(Words::MarkovModel::Load(corrupted), Words::IoError);
+    };
+
+    constexpr std::size_t headerSize = 32;
+    constexpr std::size_t tokenSize = 9;
+    constexpr std::size_t firstRow = headerSize + 3 * tokenSize;
+    constexpr std::size_t firstContinuation = firstRow + 4 + 8;
+    constexpr std::size_t secondContinuation = firstContinuation + 4 + 8;
+    constexpr std::size_t secondRow = secondContinuation + 4 + 8;
+    reject(4, std::uint32_t{2});                            // version
+    reject(8, std::uint64_t{0});                            // order
+    reject(headerSize, std::uint64_t{1} << 30);             // truncation inside a token
+    reject(headerSize + tokenSize + 8, 'a');                // duplicate token
+    reject(firstRow, std::uint32_t{3});                     // context ID
+    reject(secondRow, std::uint32_t{0});                    // duplicate context
+    reject(firstContinuation, std::uint32_t{3});            // continuation ID
+    reject(secondContinuation, std::uint32_t{1});           // duplicate continuation
+    reject(firstContinuation + 4, std::uint64_t{0});         // zero frequency
+    reject(firstContinuation + 4, std::numeric_limits<std::uint64_t>::max());
+
+    std::istringstream trailing(bytes + "x");
+    CHECK_THROWS_AS(Words::MarkovModel::Load(trailing), Words::IoError);
 }

@@ -24,6 +24,7 @@
 #include <exception>
 #include <memory>
 #include <ostream>
+#include <random>
 
 namespace WordsCli {
 
@@ -185,32 +186,135 @@ void RunTrain(std::ostream& out, const TrainOptions& options) {
     }
 }
 
-Words::MarkovModel BuildMarkov(const MarkovOptions& options) {
+void ValidateMarkovSource(const MarkovSourceOptions& options) {
     const bool hasText = !options.input.empty();
     const bool hasVocabulary = !options.vocabulary.empty();
     const bool hasCorpus = !options.corpus.empty();
     if (hasVocabulary != hasCorpus || hasText == hasCorpus) {
         throw Words::ConfigError("provide --input-file or both --vocabulary and --corpus");
     }
-    if (hasText) {
+}
+
+Words::MarkovModel BuildMarkovFromSource(const MarkovSourceOptions& options) {
+    Words::MarkovBuildConfig config;
+    config.order = options.order.value_or(config.order);
+    if (!options.input.empty()) {
         return Io::ReadFile(options.input, [&](std::istream& file) {
-            return Words::MarkovModel::Build(file, options.build);
+            return Words::MarkovModel::Build(file, config);
         });
     }
 
     const auto vocabulary = ReadVocabulary(options.vocabulary);
     const auto corpus = Words::Corpus::Open(options.corpus);
-    return Words::MarkovModel::Build(corpus, vocabulary, options.build);
+    return Words::MarkovModel::Build(corpus, vocabulary, config);
+}
+
+void RequireSeparateMarkovOutput(const BuildMarkovOptions& options) {
+    if (options.output.empty()) {
+        throw Words::ConfigError("provide --output-file");
+    }
+
+    std::error_code error;
+    const bool outputExists = std::filesystem::exists(options.output, error);
+    if (error) {
+        throw Io::Error("Can't check Markov output path: " + options.output.string() + ": " + error.message());
+    }
+    if (!outputExists) {
+        return;
+    }
+
+    for (const auto* input : {&options.source.input, &options.source.vocabulary, &options.source.corpus}) {
+        if (input->empty()) {
+            continue;
+        }
+        if (std::filesystem::equivalent(*input, options.output, error)) {
+            throw Words::ConfigError("Markov output file is also an input: " + options.output.string());
+        }
+        if (error) {
+            throw Io::Error("Can't compare Markov input " + input->string() + " with "
+                            + options.output.string() + ": " + error.message());
+        }
+    }
+}
+
+class MarkovStagingDirectory {
+public:
+    explicit MarkovStagingDirectory(const std::filesystem::path& output) {
+        std::random_device random;
+        for (int attempt = 0; attempt < 32; ++attempt) {
+            auto candidate = output.parent_path() / (".markov-" + std::to_string(random()));
+            std::error_code error;
+            if (std::filesystem::create_directory(candidate, error)) {
+                path = std::move(candidate);
+                return;
+            }
+            if (error && error != std::errc::file_exists) {
+                throw Io::Error("Can't create staging directory for " + output.string() + ": " + error.message());
+            }
+        }
+        throw Io::Error("Can't reserve a staging directory for " + output.string());
+    }
+
+    ~MarkovStagingDirectory() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+
+    MarkovStagingDirectory(const MarkovStagingDirectory&) = delete;
+    MarkovStagingDirectory& operator=(const MarkovStagingDirectory&) = delete;
+
+    std::filesystem::path modelPath() const { return path / "model"; }
+
+private:
+    std::filesystem::path path;
+};
+
+void RunBuildMarkov(std::ostream& out, const BuildMarkovOptions& options) {
+    ValidateMarkovSource(options.source);
+    RequireSeparateMarkovOutput(options);
+    const MarkovStagingDirectory staging(options.output);
+    const auto model = BuildMarkovFromSource(options.source);
+    const auto stagedModel = staging.modelPath();
+    try {
+        Io::WriteFile(stagedModel, [&](std::ofstream& file) {
+            Words::MarkovModel::Save(file, model);
+            file.close();
+            if (!file) {
+                throw Io::Error("Failed while closing the Markov model");
+            }
+        }, std::ios::binary);
+    } catch (const Io::Error& error) {
+        throw Io::Error("Can't save Markov model to " + options.output.string() + ": " + error.what());
+    }
+    std::error_code error;
+    std::filesystem::rename(stagedModel, options.output, error);
+    if (error) {
+        throw Io::Error("Can't publish Markov model to " + options.output.string() + ": " + error.message());
+    }
+    out << "saved Markov model to " << options.output << '\n';
+}
+
+Words::MarkovModel ResolveMarkovModel(const MarkovOptions& options) {
+    if (options.model.empty()) {
+        ValidateMarkovSource(options.source);
+        const auto order = options.source.order.value_or(Words::MarkovBuildConfig{}.order);
+        if (options.generation.maxTokens <= order) {
+            throw Words::ConfigError("Markov token limit must be greater than the order");
+        }
+        return BuildMarkovFromSource(options.source);
+    }
+    if (!options.source.input.empty() || !options.source.vocabulary.empty() ||
+        !options.source.corpus.empty() || options.source.order.has_value()) {
+        throw Words::ConfigError("--model cannot be combined with --input-file, --vocabulary, --corpus or --order");
+    }
+    return Io::ReadFile(options.model, Words::MarkovModel::Load, std::ios::binary);
 }
 
 void RunMarkov(std::ostream& out, const MarkovOptions& options) {
     if (options.count == 0) {
         throw Words::ConfigError("Markov count must be positive");
     }
-    if (options.generation.maxTokens <= options.build.order) {
-        throw Words::ConfigError("Markov token limit must be greater than the order");
-    }
-    const auto model = BuildMarkov(options);
+    const auto model = ResolveMarkovModel(options);
     XorShift rng(options.seed);
     for (std::size_t i = 0; i < options.count; ++i) {
         const auto report = Words::GenerateMarkov(model, rng, options.generation);
@@ -344,6 +448,10 @@ int LoadCorpus(std::ostream& out, std::ostream& err, const LoadCorpusOptions& op
 
 int Train(std::ostream& out, std::ostream& err, const TrainOptions& options) {
     return Guarded(err, [&] { RunTrain(out, options); });
+}
+
+int BuildMarkov(std::ostream& out, std::ostream& err, const BuildMarkovOptions& options) {
+    return Guarded(err, [&] { RunBuildMarkov(out, options); });
 }
 
 int Markov(std::ostream& out, std::ostream& err, const MarkovOptions& options) {

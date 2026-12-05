@@ -53,6 +53,8 @@ public:
     static MarkovModel Build(std::istream& text, const MarkovBuildConfig& config = {});
     static MarkovModel Build(const Corpus& corpus, const Vocabulary& vocabulary,
                              const MarkovBuildConfig& config = {});
+    static void Save(std::ostream& out, const MarkovModel& model);
+    static MarkovModel Load(std::istream& in);
 
     std::size_t getOrder() const { return order; }
 
