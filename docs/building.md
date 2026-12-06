@@ -45,6 +45,8 @@ sudo apt-get install -y --no-install-recommends \
 | `BUILD_CLI` | `ON` | Command-line tools (`MatrixGui_headless`, `MatrixGui_gan`, `MatrixGui_words`, `MatrixGui_functions`) |
 | `BUILD_TESTS` | `ON` | Unit-test binary (`MatrixGui_tests`) and the `unit` CTest entry |
 | `BUILD_SHARED_LIBS` | `OFF` | Build the `matrixgui_*` libraries as `.so` instead of `.a` |
+| `BUILD_PYTHON` | `OFF` | Build the [Python bindings](python.md) |
+| `ENABLE_NATIVE_ARCH` | `ON` | Enable `-march=native` in Release builds outside Emscripten. Python wheels turn it off. |
 
 ## Build targets
 
