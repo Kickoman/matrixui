@@ -7,6 +7,7 @@
 #include <array>
 #include <istream>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <utility>
 
@@ -46,6 +47,23 @@ std::string ReadToken(std::istream& in) {
     return token;
 }
 
+std::optional<std::uint64_t> RemainingBytes(std::istream& in) {
+    auto* buffer = in.rdbuf();
+    const auto unavailable = std::streampos(-1);
+    const auto start = buffer->pubseekoff(0, std::ios::cur, std::ios::in);
+    if (start == unavailable) {
+        return std::nullopt;
+    }
+    const auto end = buffer->pubseekoff(0, std::ios::end, std::ios::in);
+    if (end == unavailable) {
+        return std::nullopt;
+    }
+    if (buffer->pubseekpos(start, std::ios::in) == unavailable || end < start) {
+        throw IoError("Cannot determine Markov model size");
+    }
+    return static_cast<std::uint64_t>(end - start);
+}
+
 TWordId ReadId(std::istream& in, const std::uint64_t tokenCount) {
     const auto id = ReadValue<TWordId>(in);
     if (id >= tokenCount) {
@@ -61,7 +79,7 @@ void MarkovModel::Save(std::ostream& out, const MarkovModel& model) {
     WriteBinaryLE(out, Version);
     WriteBinaryLE(out, static_cast<std::uint64_t>(model.order));
     WriteBinaryLE(out, static_cast<std::uint64_t>(model.tokens.size()));
-    WriteBinaryLE(out, static_cast<std::uint64_t>(model.rows.size()));
+    WriteBinaryLE(out, static_cast<std::uint64_t>(model.rowEnds.size()));
 
     for (const auto& token : model.tokens) {
         WriteBinaryLE(out, static_cast<std::uint64_t>(token.size()));
@@ -70,12 +88,13 @@ void MarkovModel::Save(std::ostream& out, const MarkovModel& model) {
             throw IoError("Failed while writing Markov model tokens");
         }
     }
-    for (const auto& row : model.rows) {
-        WriteBulkLE(out, row.context);
-        WriteBinaryLE(out, static_cast<std::uint64_t>(row.transitions.size()));
-        for (const auto& transition : row.transitions) {
-            WriteBinaryLE(out, transition.next);
-            WriteBinaryLE(out, transition.count);
+    for (std::size_t row = 0; row < model.rowEnds.size(); ++row) {
+        WriteBulkLE(out, model.contextAt(row));
+        const auto continuations = model.continuationsAt(row);
+        WriteBinaryLE(out, static_cast<std::uint64_t>(continuations.ids.size()));
+        for (std::size_t i = 0; i < continuations.ids.size(); ++i) {
+            WriteBinaryLE(out, continuations.ids[i]);
+            WriteBinaryLE(out, continuations.count(i));
         }
         if (!out) {
             throw IoError("Failed while writing Markov model transitions");
@@ -99,13 +118,25 @@ MarkovModel MarkovModel::Load(std::istream& in) {
     const auto tokenCount = ReadValue<std::uint64_t>(in);
     const auto rowCount = ReadValue<std::uint64_t>(in);
     MarkovModel model;
-    if (order == 0 || order > std::vector<TWordId>{}.max_size() ||
-        tokenCount == 0 || tokenCount > std::numeric_limits<TWordId>::max() ||
-        tokenCount > model.tokens.max_size() ||
-        rowCount == 0 || rowCount > model.rows.max_size()) {
+    if (order == 0 || rowCount == 0 || rowCount > model.contextIds.max_size() / order ||
+        rowCount > model.rowEnds.max_size() || tokenCount == 0 ||
+        tokenCount > std::numeric_limits<TWordId>::max() || tokenCount > model.tokens.max_size()) {
         throw IoError("Invalid Markov model dimensions");
     }
     model.order = static_cast<std::size_t>(order);
+
+    constexpr std::uint64_t minTokenBytes = sizeof(std::uint64_t) + 1;
+    constexpr std::uint64_t transitionBytes = sizeof(TWordId) + sizeof(std::uint64_t);
+    const auto rowHeaderBytes = order * sizeof(TWordId) + sizeof(std::uint64_t);
+    const auto available = RemainingBytes(in);
+    if (available) {
+        if (tokenCount > *available / minTokenBytes ||
+            rowCount > (*available - tokenCount * minTokenBytes) / (rowHeaderBytes + transitionBytes)) {
+            throw IoError("Markov model is truncated");
+        }
+        model.tokens.reserve(tokenCount);
+        model.tokenIds.reserve(tokenCount);
+    }
 
     for (std::uint64_t i = 0; i < tokenCount; ++i) {
         auto token = ReadToken(in);
@@ -114,33 +145,58 @@ MarkovModel MarkovModel::Load(std::istream& in) {
         }
         model.tokens.push_back(std::move(token));
     }
-    for (std::uint64_t i = 0; i < rowCount; ++i) {
-        Row row;
-        for (std::size_t j = 0; j < model.order; ++j) {
-            row.context.push_back(ReadId(in, tokenCount));
+    const auto maxTransitions = std::min(model.nextIds.max_size(), model.cumulativeCounts.max_size());
+    std::optional<std::uint64_t> edgeCount;
+    if (const auto remaining = RemainingBytes(in)) {
+        if (rowCount > *remaining / (rowHeaderBytes + transitionBytes)) {
+            throw IoError("Markov model is truncated");
         }
-        if (!model.rows.empty() && model.rows.back().context >= row.context) {
+        // The size of the v1 row headers is fixed. The rest are packed edges.
+        const auto bytes = *remaining - rowCount * rowHeaderBytes;
+        if (bytes % transitionBytes != 0) {
+            throw IoError("Invalid Markov model size");
+        }
+        edgeCount = bytes / transitionBytes;
+        if (*edgeCount > maxTransitions) {
+            throw IoError("Invalid Markov transition count");
+        }
+        model.contextIds.reserve(rowCount * order);
+        model.rowEnds.reserve(rowCount);
+        model.nextIds.reserve(*edgeCount);
+        model.cumulativeCounts.reserve(*edgeCount);
+    }
+
+    for (std::size_t row = 0; row < rowCount; ++row) {
+        for (std::size_t j = 0; j < model.order; ++j) {
+            model.contextIds.push_back(ReadId(in, tokenCount));
+        }
+        if (row != 0 && !std::ranges::lexicographical_compare(model.contextAt(row - 1), model.contextAt(row))) {
             throw IoError("Markov model contexts are not strictly ordered");
         }
 
         const auto transitionCount = ReadValue<std::uint64_t>(in);
+        const auto limit = edgeCount.value_or(maxTransitions);
         if (transitionCount == 0 || transitionCount > tokenCount ||
-            transitionCount > row.transitions.max_size()) {
+            transitionCount > limit - model.nextIds.size()) {
             throw IoError("Invalid Markov transition count");
         }
+        std::uint64_t total = 0;
+        TWordId previous = 0;
         for (std::uint64_t j = 0; j < transitionCount; ++j) {
             const auto next = ReadId(in, tokenCount);
             const auto count = ReadValue<std::uint64_t>(in);
-            if (!row.transitions.empty() && row.transitions.back().next >= next) {
+            if (j != 0 && previous >= next) {
                 throw IoError("Markov model continuations are not strictly ordered");
             }
-            if (count == 0 || count > std::numeric_limits<std::uint64_t>::max() - row.total) {
+            if (count == 0 || count > std::numeric_limits<std::uint64_t>::max() - total) {
                 throw IoError("Invalid Markov transition frequency");
             }
-            row.transitions.push_back({next, count});
-            row.total += count;
+            previous = next;
+            total += count;
+            model.nextIds.push_back(next);
+            model.cumulativeCounts.push_back(total);
         }
-        model.rows.push_back(std::move(row));
+        model.rowEnds.push_back(model.nextIds.size());
     }
     if (in.peek() != std::char_traits<char>::eof() || !in.eof() || in.bad()) {
         throw IoError("Unexpected data after the Markov model");

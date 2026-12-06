@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <istream>
+#include <span>
 #include <vector>
 
 constexpr bool IsLittleEndian() {
@@ -76,7 +77,7 @@ inline void ReadBinaryLE(std::istream& file, double& value) {
 }
 
 template<typename T>
-inline void WriteBulkLE(std::ostream& file, const std::vector<T>& values) {
+inline void WriteBulkLE(std::ostream& file, std::span<const T> values) {
     if constexpr (IsLittleEndian()) {
         file.write(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(T));
     } else {
@@ -84,6 +85,11 @@ inline void WriteBulkLE(std::ostream& file, const std::vector<T>& values) {
             WriteBinaryLE(file, val);
         }
     }
+}
+
+template<typename T>
+inline void WriteBulkLE(std::ostream& file, const std::vector<T>& values) {
+    WriteBulkLE(file, std::span(values));
 }
 
 template<typename T>

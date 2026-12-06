@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -64,23 +65,24 @@ public:
 private:
     MarkovModel() = default;
 
-    struct Transition {
-        TWordId next;
-        std::uint64_t count;
+    struct Continuations {
+        std::span<const TWordId> ids;
+        std::span<const std::uint64_t> cumulativeCounts;
+
+        std::uint64_t count(std::size_t index) const;
     };
 
-    struct Row {
-        std::vector<TWordId> context;
-        std::vector<Transition> transitions;
-        std::uint64_t total{0};
-    };
-
-    const Row* findRow(const std::vector<TWordId>& context) const;
+    std::span<const TWordId> contextAt(std::size_t row) const;
+    Continuations continuationsAt(std::size_t row) const;
+    std::optional<std::size_t> findRow(std::span<const TWordId> context) const;
 
     std::size_t order{0};
     std::vector<std::string> tokens;
     std::unordered_map<std::string, TWordId> tokenIds;
-    std::vector<Row> rows;
+    std::vector<TWordId> contextIds;
+    std::vector<std::size_t> rowEnds;
+    std::vector<TWordId> nextIds;
+    std::vector<std::uint64_t> cumulativeCounts;
 
     friend class MarkovBuilder;
     friend class MarkovGenerator;
@@ -101,7 +103,7 @@ private:
     std::size_t maxTokens;
     bool trace;
     QueryStatus startStatus;
-    const MarkovModel::Row* explicitStart{nullptr};
+    std::optional<std::size_t> explicitStart;
     std::vector<std::size_t> sentenceStarts;
 };
 
