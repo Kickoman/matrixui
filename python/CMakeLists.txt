@@ -1,6 +1,8 @@
 find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
 set(PYBIND11_FINDPYTHON ON)
-find_package(pybind11 3.0 CONFIG REQUIRED)
+set(PYBIND11_INSTALL OFF)
+set(PYBIND11_TEST OFF)
+add_subdirectory("${PROJECT_SOURCE_DIR}/contrib/pybind11" pybind11 EXCLUDE_FROM_ALL)
 
 pybind11_add_module(_core module.cpp embeddings.cpp neural.cpp)
 target_link_libraries(_core PRIVATE
@@ -15,6 +17,9 @@ set_target_properties(_core PROPERTIES
 )
 configure_file(matrixui/__init__.py matrixui/__init__.py COPYONLY)
 install(TARGETS _core LIBRARY DESTINATION matrixui)
+install(FILES "${PROJECT_SOURCE_DIR}/contrib/pybind11/LICENSE"
+    DESTINATION matrixui/licenses RENAME pybind11.txt
+)
 
 if(BUILD_TESTS)
     add_test(NAME python_bindings
