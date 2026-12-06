@@ -2,13 +2,18 @@ cmake_minimum_required(VERSION 3.16...3.28)
 
 project(MatrixGui LANGUAGES CXX)
 
+option(ENABLE_NATIVE_ARCH "Optimize Release builds for the build machine's CPU" ON)
+
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
 set(CMAKE_CXX_FLAGS_DEBUG "-g")
 if(NOT EMSCRIPTEN)
-    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG -march=native")
+    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
+    if(ENABLE_NATIVE_ARCH)
+        string(APPEND CMAKE_CXX_FLAGS_RELEASE " -march=native")
+    endif()
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -18,6 +23,7 @@ option(BUILD_GUI "Build GUI version" ON)
 option(BUILD_CLI "Build CLI version" ON)
 option(BUILD_TESTS "Build unit tests" ON)
 option(BUILD_SHARED_LIBS "Build the matrixgui libraries as shared objects" OFF)
+option(BUILD_PYTHON "Build the MatrixUI Python extension" OFF)
 
 set(MATRIXGUI_LIB_TYPE STATIC)
 if(BUILD_SHARED_LIBS)
@@ -64,4 +70,8 @@ endif()
 
 if(BUILD_TESTS)
     add_subdirectory(tests)
+endif()
+
+if(BUILD_PYTHON)
+    add_subdirectory(python)
 endif()

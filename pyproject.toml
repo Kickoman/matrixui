@@ -1,0 +1,23 @@
+[build-system]
+requires = ["scikit-build-core>=0.11,<2", "pybind11>=3.0,<4"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "matrixui"
+version = "0.1.0"
+description = "Python interface for prepared MatrixUI models"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23.5"]
+
+[tool.scikit-build]
+build.targets = ["_core"]
+wheel.packages = ["python/matrixui"]
+sdist.include = ["eigen/Eigen/**", "eigen/COPYING.*"]
+
+[tool.scikit-build.cmake.define]
+BUILD_GUI = "OFF"
+BUILD_CLI = "OFF"
+BUILD_TESTS = "OFF"
+BUILD_SHARED_LIBS = "OFF"
+BUILD_PYTHON = "ON"
+ENABLE_NATIVE_ARCH = "OFF"

@@ -94,6 +94,7 @@ matches the network's input layer.
 ## Documentation
 
 - [Building](docs/building.md) — CMake options, build targets, dependencies, tests
+- [Python](docs/python.md) — Install the bindings and use prepared models from Python
 - [Classifier](docs/classifier.md) — Training and inference CLI reference
 - [GAN](docs/gan.md) — GAN training and image generation CLI reference
 - [Word embeddings](docs/words.md) — SGNS pipeline, module layout, CLI reference

@@ -4,6 +4,7 @@
 #include "core/lib/write.h"
 
 #include <istream>
+#include <limits>
 #include <optional>
 #include <ostream>
 #include <stdexcept>
@@ -104,26 +105,48 @@ std::optional<NeuralNetworkConfiguration> LoadConfig(std::istream& in) {
 }
 
 NeuralNetwork LoadNetwork(std::istream& in) {
-    std::uint32_t version;
+    std::uint32_t version{};
     ReadBinaryLE(in, version);
+    if (!in) {
+        throw std::runtime_error("Truncated network header");
+    }
     if (version != 1) {
         throw std::runtime_error("Unsupported network version: " + std::to_string(version));
     }
 
     NeuralNetwork network;
-    std::uint8_t hiddenActivation, outputActivation;
+    std::uint8_t hiddenActivation{}, outputActivation{};
     ReadBinaryLE(in, hiddenActivation);
     ReadBinaryLE(in, outputActivation);
     network.config.hiddenActivation = static_cast<ActivationType>(hiddenActivation);
     network.config.outputActivation = static_cast<ActivationType>(outputActivation);
 
-    std::uint32_t numLayers;
+    std::uint32_t numLayers{};
     ReadBinaryLE(in, numLayers);
-    network.config.layersSizes.resize(numLayers);
+    if (!in || numLayers < 2) {
+        throw std::runtime_error("Missing or invalid network layer count");
+    }
     for (std::uint32_t i = 0; i < numLayers; ++i) {
-        std::uint64_t s;
-        ReadBinaryLE(in, s);
-        network.config.layersSizes[i] = static_cast<std::size_t>(s);
+        std::uint64_t size{};
+        ReadBinaryLE(in, size);
+        if (!in || size == 0 || size > std::numeric_limits<Eigen::Index>::max()) {
+            throw std::runtime_error("Missing or invalid network layer size");
+        }
+        network.config.layersSizes.push_back(static_cast<std::size_t>(size));
+    }
+
+    // Check declared sizes against the payload before allocating for a file.
+    auto* buffer = in.rdbuf();
+    const auto position = buffer->pubseekoff(0, std::ios::cur, std::ios::in);
+    std::optional<std::uintmax_t> remainingBytes;
+    if (position != std::streampos(-1)) {
+        const auto end = buffer->pubseekoff(0, std::ios::end, std::ios::in);
+        if (buffer->pubseekpos(position, std::ios::in) == std::streampos(-1)) {
+            throw std::runtime_error("Could not read network weights");
+        }
+        if (end >= position) {
+            remainingBytes = static_cast<std::uintmax_t>(end - position);
+        }
     }
 
     const std::size_t numTransitions = numLayers - 1;
@@ -131,6 +154,18 @@ NeuralNetwork LoadNetwork(std::istream& in) {
         const std::size_t rows = network.config.layersSizes[i];
         const std::size_t cols = network.config.layersSizes[i + 1];
         const bool isLastLayer = (i == numTransitions - 1);
+        const auto maxValues = static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())
+                             / sizeof(double);
+        if (cols > maxValues / (rows + 1)) {
+            throw std::runtime_error("Network layer is too large");
+        }
+        const auto layerBytes = static_cast<std::uintmax_t>(rows + 1) * cols * sizeof(double);
+        if (remainingBytes) {
+            if (layerBytes > *remainingBytes) {
+                throw std::runtime_error("Truncated network weights");
+            }
+            *remainingBytes -= layerBytes;
+        }
 
         DenseLayer dense;
         dense.weights = Matrix(rows, cols);
@@ -140,6 +175,9 @@ NeuralNetwork LoadNetwork(std::istream& in) {
 
         std::vector<double> weightBuf(rows * cols);
         ReadBulkLE(in, weightBuf);
+        if (!in) {
+            throw std::runtime_error("Truncated network weights");
+        }
         for (std::size_t row = 0; row < rows; ++row) {
             for (std::size_t col = 0; col < cols; ++col) {
                 dense.weights(row, col) = weightBuf[row * cols + col];
@@ -148,6 +186,9 @@ NeuralNetwork LoadNetwork(std::istream& in) {
 
         std::vector<double> biasBuf(cols);
         ReadBulkLE(in, biasBuf);
+        if (!in) {
+            throw std::runtime_error("Truncated network biases");
+        }
         for (std::size_t col = 0; col < cols; ++col) {
             dense.biases(0, col) = biasBuf[col];
         }
