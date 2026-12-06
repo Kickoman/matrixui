@@ -420,6 +420,11 @@ MatrixGui_words buildmarkov --input-file corpus.txt --order 2 --output-file corp
 MatrixGui_words markov --model corpus-o2.markov --seed 42 --count 10 --trace
 ```
 
+Saved models use the WMRK v1 format. The loader reads that format into
+contiguous arrays for contexts, row offsets and transitions. Existing v1
+models load directly, and models saved by this version can be read by
+earlier v1 readers.
+
 Both corpus input forms work with **buildmarkov**. An existing output file is
 replaced after the new model has been written successfully. The saved model
 holds its own token dictionary, context order and transition counts, so it

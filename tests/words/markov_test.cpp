@@ -8,9 +8,11 @@
 #include "core/words/markov/model.h"
 #include "core/words/report/markov_report.h"
 
-#include <sstream>
+#include <initializer_list>
 #include <limits>
 #include <set>
+#include <sstream>
+#include <utility>
 
 namespace {
 
@@ -196,6 +198,70 @@ TEST_CASE("A loaded Markov model reproduces explicit and random starts and their
 
     std::ostream broken(nullptr);
     CHECK_THROWS_AS(Words::MarkovModel::Save(broken, model), Words::IoError);
+}
+
+TEST_CASE("Markov v1 files retain their bytes on seekable and non-seekable streams") {
+    std::ostringstream legacy;
+    legacy.write("WMRK", 4);
+    WriteBinaryLE(legacy, std::uint32_t{1});
+    WriteBinaryLE(legacy, std::uint64_t{1}); // order
+    WriteBinaryLE(legacy, std::uint64_t{3}); // tokens
+    WriteBinaryLE(legacy, std::uint64_t{3}); // rows
+    for (const char token : {'a', 'b', 'c'}) {
+        WriteBinaryLE(legacy, std::uint64_t{1});
+        legacy.put(token);
+    }
+    const auto writeRow = [&](const std::uint32_t context,
+                              const std::initializer_list<std::pair<std::uint32_t, std::uint64_t>> edges) {
+        WriteBinaryLE(legacy, context);
+        WriteBinaryLE(legacy, static_cast<std::uint64_t>(edges.size()));
+        for (const auto& [next, count] : edges) {
+            WriteBinaryLE(legacy, next);
+            WriteBinaryLE(legacy, count);
+        }
+    };
+    writeRow(0, {{1, 2}, {2, 1}});
+    writeRow(1, {{0, 1}});
+    writeRow(2, {{0, 1}});
+    const auto bytes = legacy.str();
+
+    const auto verify = [&](std::istream& in) {
+        const auto model = Words::MarkovModel::Load(in);
+        XorShift rng(42);
+        const auto report = Words::GenerateMarkov(model, rng, {.start = "a", .maxTokens = 2, .trace = true});
+        REQUIRE(report.status.ok);
+        REQUIRE(report.steps.size() == 1);
+        const auto& candidates = report.steps.front().candidates;
+        REQUIRE(candidates.size() == 2);
+        CHECK(candidates[0].token == "b");
+        CHECK(candidates[0].count == 2);
+        CHECK(candidates[1].token == "c");
+        CHECK(candidates[1].count == 1);
+
+        std::ostringstream saved;
+        Words::MarkovModel::Save(saved, model);
+        CHECK(saved.str() == bytes);
+    };
+
+    std::istringstream seekable("prefix" + bytes);
+    seekable.seekg(6);
+    verify(seekable);
+
+    class NonSeekableBuffer : public std::stringbuf {
+    public:
+        using std::stringbuf::stringbuf;
+    private:
+        pos_type seekoff(off_type, std::ios::seekdir, std::ios::openmode) override {
+            return pos_type(off_type(-1));
+        }
+    };
+    NonSeekableBuffer buffer(bytes);
+    std::istream streaming(&buffer);
+    verify(streaming);
+
+    std::ostringstream built;
+    Words::MarkovModel::Save(built, Build("a b a c a b", 1));
+    CHECK(built.str() == bytes);
 }
 
 TEST_CASE("Markov model loading rejects malformed or truncated files") {

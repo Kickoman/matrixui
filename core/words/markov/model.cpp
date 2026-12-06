@@ -10,6 +10,7 @@
 #include <istream>
 #include <limits>
 #include <map>
+#include <ranges>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -73,17 +74,35 @@ public:
         if (counts.empty()) {
             throw Error("Markov corpus needs more tokens than the order");
         }
-        model.rows.reserve(counts.size());
+        const auto rowCount = counts.size();
+        if (rowCount > model.contextIds.max_size() / model.order ||
+            rowCount > model.rowEnds.max_size()) {
+            throw Error("too many Markov contexts");
+        }
+        const auto maxTransitions = std::min(model.nextIds.max_size(), model.cumulativeCounts.max_size());
+        std::size_t transitionCount = 0;
+        for (const auto& [key, transitions] : counts) {
+            if (transitions.size() > maxTransitions - transitionCount) {
+                throw Error("too many Markov transitions");
+            }
+            transitionCount += transitions.size();
+        }
+        model.contextIds.reserve(rowCount * model.order);
+        model.rowEnds.reserve(rowCount);
+        model.nextIds.reserve(transitionCount);
+        model.cumulativeCounts.reserve(transitionCount);
         while (!counts.empty()) {
             auto node = counts.extract(counts.begin());
-            MarkovModel::Row row;
-            row.context = std::move(node.key());
-            row.transitions.reserve(node.mapped().size());
+            const auto& key = node.key();
+            model.contextIds.insert(model.contextIds.end(), key.begin(), key.end());
+
+            std::uint64_t total = 0;
             for (const auto& [id, count] : node.mapped()) {
-                row.transitions.push_back({id, count});
-                row.total += count;
+                total += count;
+                model.nextIds.push_back(id);
+                model.cumulativeCounts.push_back(total);
             }
-            model.rows.push_back(std::move(row));
+            model.rowEnds.push_back(model.nextIds.size());
         }
         return std::move(model);
     }
@@ -129,9 +148,31 @@ MarkovModel MarkovModel::Build(
     return std::move(builder).finish();
 }
 
-const MarkovModel::Row* MarkovModel::findRow(const std::vector<TWordId>& context) const {
-    const auto row = std::ranges::lower_bound(rows, context, {}, &Row::context);
-    return row != rows.end() && row->context == context ? &*row : nullptr;
+std::uint64_t MarkovModel::Continuations::count(const std::size_t index) const {
+    return cumulativeCounts[index] - (index == 0 ? 0 : cumulativeCounts[index - 1]);
+}
+
+std::span<const TWordId> MarkovModel::contextAt(const std::size_t row) const {
+    return std::span(contextIds).subspan(row * order, order);
+}
+
+MarkovModel::Continuations MarkovModel::continuationsAt(const std::size_t row) const {
+    const auto start = row == 0 ? 0 : rowEnds[row - 1];
+    const auto length = rowEnds[row] - start;
+    return {std::span(nextIds).subspan(start, length),
+            std::span(cumulativeCounts).subspan(start, length)};
+}
+
+std::optional<std::size_t> MarkovModel::findRow(const std::span<const TWordId> context) const {
+    const auto rows = std::views::iota(std::size_t{0}, rowEnds.size());
+    const auto found = std::ranges::lower_bound(
+        rows, context, [](const auto lhs, const auto rhs) {
+            return std::ranges::lexicographical_compare(lhs, rhs);
+        }, [this](const auto row) { return contextAt(row); });
+    if (found != rows.end() && std::ranges::equal(contextAt(*found), context)) {
+        return *found;
+    }
+    return std::nullopt;
 }
 
 MarkovGenerator::MarkovGenerator(const MarkovModel& model, const MarkovGenerationConfig& config)
@@ -173,7 +214,7 @@ MarkovGenerator::MarkovGenerator(const MarkovModel& model, const MarkovGeneratio
         return;
     }
     explicitStart = model.findRow(start);
-    if (explicitStart == nullptr) {
+    if (!explicitStart) {
         startStatus = {false, "Markov start has no continuation in the corpus"};
     }
 }
@@ -184,20 +225,23 @@ void MarkovGenerator::prepareSentenceStarts() {
         if (id == model.tokenIds.end()) {
             continue;
         }
+        const auto rows = std::views::iota(std::size_t{0}, model.rowEnds.size());
         const auto matching = std::ranges::equal_range(
-            model.rows, id->second, {}, [](const auto& row) { return row.context.front(); });
-        for (const auto& boundary : matching) {
-            auto context = boundary.context;
+            rows, id->second, {}, [this](const auto row) { return model.contextAt(row).front(); });
+        for (const auto boundary : matching) {
+            const auto boundaryContext = model.contextAt(boundary);
+            const auto continuations = model.continuationsAt(boundary).ids;
+            std::vector<TWordId> context(boundaryContext.begin(), boundaryContext.end());
             // Shift off the punctuation. Each edge supplies the last token of an observed start.
-            ShiftContext(context, boundary.transitions.front().next);
-            for (const auto& transition : boundary.transitions) {
-                context.back() = transition.next;
+            ShiftContext(context, continuations.front());
+            for (const auto next : continuations) {
+                context.back() = next;
                 if (MarkovDetail::GetPunctuationSpacing(model.tokens[context.front()])
                     != MarkovDetail::Spacing::Regular) {
                     continue;
                 }
-                if (const auto* start = model.findRow(context)) {
-                    sentenceStarts.push_back(static_cast<std::size_t>(start - model.rows.data()));
+                if (const auto start = model.findRow(context)) {
+                    sentenceStarts.push_back(*start);
                 }
             }
         }
@@ -214,35 +258,34 @@ MarkovGenerationReport MarkovGenerator::generate(XorShift& rng) const {
         return report;
     }
 
-    const auto* row = explicitStart;
+    auto row = explicitStart;
     if (!sentenceStarts.empty()) {
-        row = &model.rows[sentenceStarts[SampleBelow(rng, sentenceStarts.size())]];
-    } else if (row == nullptr) {
-        row = &model.rows[SampleBelow(rng, model.rows.size())];
+        row = sentenceStarts[SampleBelow(rng, sentenceStarts.size())];
+    } else if (!row) {
+        row = SampleBelow(rng, model.rowEnds.size());
     }
 
-    auto context = row->context;
+    const auto initialContext = model.contextAt(*row);
+    std::vector<TWordId> context(initialContext.begin(), initialContext.end());
     for (const auto id : context) {
         report.tokens.push_back(model.tokens[id]);
     }
 
-    while (row != nullptr && report.tokens.size() < maxTokens) {
-        auto roll = SampleBelow(rng, row->total);
-        auto chosen = row->transitions.begin();
-        while (roll >= chosen->count) {
-            roll -= chosen->count;
-            ++chosen;
-        }
-        const auto next = chosen->next;
+    while (row && report.tokens.size() < maxTokens) {
+        const auto continuations = model.continuationsAt(*row);
+        const auto counts = continuations.cumulativeCounts;
+        const auto roll = SampleBelow(rng, counts.back());
+        const auto chosen = std::ranges::upper_bound(counts, roll) - counts.begin();
+        const auto next = continuations.ids[chosen];
         if (trace) {
             auto& step = report.steps.emplace_back();
             step.context.reserve(context.size());
             for (const auto id : context) {
                 step.context.push_back(model.tokens[id]);
             }
-            step.candidates.reserve(row->transitions.size());
-            for (const auto& candidate : row->transitions) {
-                step.candidates.push_back({model.tokens[candidate.next], candidate.count});
+            step.candidates.reserve(continuations.ids.size());
+            for (std::size_t i = 0; i < continuations.ids.size(); ++i) {
+                step.candidates.push_back({model.tokens[continuations.ids[i]], continuations.count(i)});
             }
             step.selected = model.tokens[next];
         }
