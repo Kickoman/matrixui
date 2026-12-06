@@ -10,9 +10,11 @@
 
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -262,6 +264,66 @@ TEST_CASE("Markov v1 files retain their bytes on seekable and non-seekable strea
     std::ostringstream built;
     Words::MarkovModel::Save(built, Build("a b a c a b", 1));
     CHECK(built.str() == bytes);
+}
+
+TEST_CASE("Markov counts rehashed contexts of arbitrary order in canonical v1 order") {
+    constexpr Words::TWordId tokenCount = 64;
+    std::vector<Words::TWordId> tokens;
+    for (Words::TWordId id = 0; id < tokenCount; ++id) {
+        tokens.push_back(id);
+    }
+    XorShift rng(42);
+    for (std::size_t i = 0; i < 2048; ++i) {
+        tokens.push_back(static_cast<Words::TWordId>(rng.nextInteger(tokenCount)));
+    }
+    const auto sample = tokens;
+    tokens.insert(tokens.end(), sample.begin(), sample.end());
+
+    std::ostringstream text;
+    for (const auto id : tokens) {
+        text << 'w' << id << ' ';
+    }
+    std::istringstream vocabularyInput(text.str());
+    const auto vocabulary = Words::Vocabulary::Build(vocabularyInput, 1, 0);
+    std::istringstream corpusInput(text.str());
+    const Words::Corpus corpus(Words::EncodeCorpus(corpusInput, vocabulary));
+
+    for (const std::size_t order : {4, 17}) {
+        CAPTURE(order);
+        std::map<std::vector<Words::TWordId>, std::map<Words::TWordId, std::uint64_t>> expected;
+        for (std::size_t i = order; i < tokens.size(); ++i) {
+            ++expected[{tokens.begin() + i - order, tokens.begin() + i}][tokens[i]];
+        }
+
+        std::ostringstream legacy;
+        legacy.write("WMRK", 4);
+        WriteBinaryLE(legacy, std::uint32_t{1});
+        WriteBinaryLE(legacy, static_cast<std::uint64_t>(order));
+        WriteBinaryLE(legacy, static_cast<std::uint64_t>(tokenCount));
+        WriteBinaryLE(legacy, static_cast<std::uint64_t>(expected.size()));
+        for (Words::TWordId id = 0; id < tokenCount; ++id) {
+            const auto token = "w" + std::to_string(id);
+            WriteBinaryLE(legacy, static_cast<std::uint64_t>(token.size()));
+            legacy << token;
+        }
+        for (const auto& [context, edges] : expected) {
+            for (const auto id : context) {
+                WriteBinaryLE(legacy, id);
+            }
+            WriteBinaryLE(legacy, static_cast<std::uint64_t>(edges.size()));
+            for (const auto& [id, count] : edges) {
+                WriteBinaryLE(legacy, id);
+                WriteBinaryLE(legacy, count);
+            }
+        }
+
+        std::ostringstream raw;
+        Words::MarkovModel::Save(raw, Build(text.str(), order));
+        CHECK(raw.str() == legacy.str());
+        std::ostringstream encoded;
+        Words::MarkovModel::Save(encoded, Words::MarkovModel::Build(corpus, vocabulary, {.order = order}));
+        CHECK(encoded.str() == legacy.str());
+    }
 }
 
 TEST_CASE("Markov model loading rejects malformed or truncated files") {

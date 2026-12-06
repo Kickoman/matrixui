@@ -5,11 +5,11 @@
 #include "core/words/data/vocabulary.h"
 #include "core/words/error.h"
 #include "core/words/markov/tokenization.h"
+#include "core/words/markov/transition_counts.h"
 
 #include <algorithm>
 #include <istream>
 #include <limits>
-#include <map>
 #include <ranges>
 #include <sstream>
 #include <string_view>
@@ -39,10 +39,8 @@ std::uint64_t SampleBelow(XorShift& rng, const std::uint64_t bound) {
 
 class MarkovBuilder {
 public:
-    explicit MarkovBuilder(const MarkovBuildConfig& config) {
-        if (config.order == 0) {
-            throw ConfigError("Markov order must be positive");
-        }
+    explicit MarkovBuilder(const MarkovBuildConfig& config)
+        : counts(config.order) {
         model.order = config.order;
     }
 
@@ -66,51 +64,23 @@ public:
             context.push_back(id);
             return;
         }
-        ++counts[context][id];
+        counts.add(context, id);
         ShiftContext(context, id);
     }
 
     MarkovModel finish() && {
-        if (counts.empty()) {
-            throw Error("Markov corpus needs more tokens than the order");
-        }
-        const auto rowCount = counts.size();
-        if (rowCount > model.contextIds.max_size() / model.order ||
-            rowCount > model.rowEnds.max_size()) {
-            throw Error("too many Markov contexts");
-        }
-        const auto maxTransitions = std::min(model.nextIds.max_size(), model.cumulativeCounts.max_size());
-        std::size_t transitionCount = 0;
-        for (const auto& [key, transitions] : counts) {
-            if (transitions.size() > maxTransitions - transitionCount) {
-                throw Error("too many Markov transitions");
-            }
-            transitionCount += transitions.size();
-        }
-        model.contextIds.reserve(rowCount * model.order);
-        model.rowEnds.reserve(rowCount);
-        model.nextIds.reserve(transitionCount);
-        model.cumulativeCounts.reserve(transitionCount);
-        while (!counts.empty()) {
-            auto node = counts.extract(counts.begin());
-            const auto& key = node.key();
-            model.contextIds.insert(model.contextIds.end(), key.begin(), key.end());
-
-            std::uint64_t total = 0;
-            for (const auto& [id, count] : node.mapped()) {
-                total += count;
-                model.nextIds.push_back(id);
-                model.cumulativeCounts.push_back(total);
-            }
-            model.rowEnds.push_back(model.nextIds.size());
-        }
+        auto transitions = std::move(counts).finish();
+        model.contextIds = std::move(transitions.contextIds);
+        model.rowEnds = std::move(transitions.rowEnds);
+        model.nextIds = std::move(transitions.nextIds);
+        model.cumulativeCounts = std::move(transitions.cumulativeCounts);
         return std::move(model);
     }
 
 private:
     MarkovModel model;
     std::vector<TWordId> context;
-    std::map<std::vector<TWordId>, std::map<TWordId, std::uint64_t>> counts;
+    MarkovDetail::TransitionCounter counts;
 };
 
 MarkovModel MarkovModel::Build(std::istream& text, const MarkovBuildConfig& config) {

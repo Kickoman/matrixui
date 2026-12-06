@@ -420,6 +420,11 @@ MatrixGui_words buildmarkov --input-file corpus.txt --order 2 --output-file corp
 MatrixGui_words markov --model corpus-o2.markov --seed 42 --count 10 --trace
 ```
 
+During the build, each distinct context is stored once and assigned an ID.
+A second table counts pairs of context ID and next token. This keeps the
+transition keys the same size for every model order. The builder sorts the
+counts before writing rows in canonical order.
+
 Saved models use the WMRK v1 format. The loader reads that format into
 contiguous arrays for contexts, row offsets and transitions. Existing v1
 models load directly, and models saved by this version can be read by
