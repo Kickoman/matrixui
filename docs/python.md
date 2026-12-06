@@ -7,8 +7,8 @@ The C++ model is loaded once per Python object and reused across calls.
 
 From a MatrixUI checkout on Linux, use CPython 3.10 or later, the matching
 Python development headers, and a C++20 toolchain with `std::format` support
-such as GCC 13 with its standard library. The package build uses CMake and
-installs NumPy as a runtime dependency.
+such as GCC 13 with its standard library. CMake builds the extension with
+pybind11 from `contrib/pybind11`. NumPy is installed as a runtime dependency.
 
 ```bash
 git submodule update --init eigen
@@ -132,9 +132,9 @@ With the same virtual environment active, use CMake 3.18 or later and a
 supported compiler to build with the binding and test options enabled.
 
 ```bash
-python -m pip install pybind11 numpy
+python -m pip install numpy
 cmake -S . -B build-python -DBUILD_GUI=OFF -DBUILD_PYTHON=ON -DBUILD_TESTS=ON \
-  -DPython_EXECUTABLE="$(command -v python)" -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+  -DPython_EXECUTABLE="$(command -v python)"
 cmake --build build-python
 ctest --test-dir build-python --output-on-failure
 ```
