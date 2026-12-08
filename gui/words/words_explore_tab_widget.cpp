@@ -1,5 +1,8 @@
 #include "gui/words/words_explore_tab_widget.h"
 
+#include "core/words/data/text_profile.h"
+
+#include <QCheckBox>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -91,8 +94,11 @@ WordsExploreTabWidget::WordsExploreTabWidget(QWidget* parent)
     columns->addLayout(leftColumn);
     columns->addLayout(rightColumn);
 
+    russianMorphologyCheck = new QCheckBox("Use Russian morphology for vocabularies without a lemma profile", this);
+    russianMorphologyCheck->setEnabled(Words::RussianMorphologyAvailable());
     auto* layout = new QVBoxLayout();
     layout->addLayout(modelRow);
+    layout->addWidget(russianMorphologyCheck);
     layout->addLayout(columns);
     setLayout(layout);
 }
@@ -100,6 +106,8 @@ WordsExploreTabWidget::WordsExploreTabWidget(QWidget* parent)
 void WordsExploreTabWidget::setController(WordsController* newController)
 {
     controller = newController;
+    connect(russianMorphologyCheck, &QCheckBox::toggled,
+            controller, &WordsController::setRussianQueryMorphology);
 
     connect(loadVocabularyButton, &QPushButton::clicked, [this] {
         const auto path = QFileDialog::getOpenFileName(

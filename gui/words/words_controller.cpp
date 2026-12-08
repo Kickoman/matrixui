@@ -318,6 +318,7 @@ void WordsController::buildCorpus()
     auto vocab = vocabulary;
     const auto storage = corpusStorage;
     runTask("Building corpus", false, [this, dump, target, vocab, storage] {
+        vocab->requireTextProfile();
         Io::WriteFile(target, [&](std::ostream& file) {
             Io::ReadFile(dump, [&](std::istream& in) {
                 Words::EncodeCorpusToStream(in, *vocab, file);
@@ -499,62 +500,71 @@ bool WordsController::requireIndex()
     return true;
 }
 
-void WordsController::queryNeighbours(const QString& word, const int count)
+void WordsController::runQuery(const std::function<void()>& query)
 {
     if (!requireIndex()) {
         return;
     }
-    const auto text = word.trimmed().toStdString();
-
-    if (subwords && !vocabulary->getId(text).has_value()) {
-        const auto report = Words::QuerySubwordNeighbours(
-            *index, *subwords, text, static_cast<std::size_t>(count));
-        Words::PrintSubwordNeighbourReport(out(), *vocabulary, report);
-        return;
+    try {
+        query();
+    } catch (const Words::Error& error) {
+        out() << error.what() << std::endl;
     }
+}
 
-    const auto report = Words::QueryNeighbours(
-        *vocabulary, *index, text, static_cast<std::size_t>(count));
-    Words::PrintNeighbourReport(out(), *vocabulary, report);
+void WordsController::queryNeighbours(const QString& word, const int count)
+{
+    runQuery([&] {
+        const auto text = word.trimmed().toStdString();
+        const auto report = Words::QueryNeighbours(
+            *vocabulary, *index, text, static_cast<std::size_t>(count), useRussianMorphology);
+        if (!report.status.ok && subwords && report.subwordToken) {
+            const auto oov = Words::QuerySubwordNeighbours(
+                *index, *subwords, *report.subwordToken, static_cast<std::size_t>(count));
+            Words::PrintSubwordNeighbourReport(out(), *vocabulary, oov);
+            return;
+        }
+        Words::PrintNeighbourReport(out(), *vocabulary, report);
+    });
 }
 
 void WordsController::runDefaultBattery()
 {
-    if (!requireIndex()) {
-        return;
-    }
-    Words::PrintBatteryReport(out(), *vocabulary, Words::RunDefaultBattery(*vocabulary, *index));
+    runQuery([&] {
+        Words::PrintBatteryReport(out(), *vocabulary,
+            Words::RunDefaultBattery(*vocabulary, *index, useRussianMorphology));
+    });
 }
 
 void WordsController::queryExpression(const QString& expression, const int count)
 {
-    if (!requireIndex()) {
-        return;
-    }
-    const auto report = Words::QueryExpression(
-        *vocabulary, *index, expression.trimmed().toStdString(), static_cast<std::size_t>(count));
-    Words::PrintExpressionReport(out(), *vocabulary, report);
+    runQuery([&] {
+        const auto report = Words::QueryExpression(
+            *vocabulary, *index, expression.trimmed().toStdString(),
+            static_cast<std::size_t>(count), useRussianMorphology);
+        Words::PrintExpressionReport(out(), *vocabulary, report);
+    });
 }
 
 void WordsController::queryOddOneOut(const QString& words)
 {
-    if (!requireIndex()) {
-        return;
-    }
-    const auto report = Words::QueryOddOneOut(*vocabulary, *index, words.toStdString());
-    Words::PrintOddOneOutReport(out(), *vocabulary, report);
+    runQuery([&] {
+        const auto report = Words::QueryOddOneOut(*vocabulary, *index, words.toStdString(),
+                                                  useRussianMorphology);
+        Words::PrintOddOneOutReport(out(), *vocabulary, report);
+    });
 }
 
 void WordsController::queryAxis(
-    const QString& axis, const QString& words, const int axisRestrictTo, const int count)
-{
-    if (!requireIndex()) {
-        return;
-    }
-    const auto report = Words::QueryAxis(
-        *vocabulary, *index, axis.trimmed().toStdString(), words.toStdString(),
-        static_cast<std::size_t>(axisRestrictTo), static_cast<std::size_t>(count));
-    Words::PrintAxisReport(out(), *vocabulary, report);
+    const QString& axis, const QString& words, const int axisRestrictTo, const int count
+) {
+    runQuery([&] {
+        const auto report = Words::QueryAxis(
+            *vocabulary, *index, axis.trimmed().toStdString(), words.toStdString(),
+            static_cast<std::size_t>(axisRestrictTo), static_cast<std::size_t>(count),
+            useRussianMorphology);
+        Words::PrintAxisReport(out(), *vocabulary, report);
+    });
 }
 
 // The evaluation functions below run on the worker thread.

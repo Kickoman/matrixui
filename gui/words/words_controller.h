@@ -103,6 +103,7 @@ public slots:
     void loadEmbeddings();
 
     // Explore tab -- synchronous on the GUI thread (milliseconds).
+    void setRussianQueryMorphology(bool enabled) { useRussianMorphology = enabled; }
     void queryNeighbours(const QString& word, int count);
     void runDefaultBattery();
     void queryExpression(const QString& expression, int count);
@@ -121,6 +122,7 @@ private:
     std::ostream& out();
     void runTask(const QString& label, bool isTraining, std::function<void()> task);
     bool requireIndex();
+    void runQuery(const std::function<void()>& query);
 
     QPointer<QThread> internalRunner;
     std::atomic<bool> busyFlag{false};
@@ -146,6 +148,7 @@ private:
 
     // train() resets its own stop flag, so the trainer survives reruns.
     Words::Trainer trainer;
+    bool useRussianMorphology = false;
 
     std::shared_ptr<const Words::Vocabulary> vocabulary;
     std::shared_ptr<const Words::Corpus> corpus;

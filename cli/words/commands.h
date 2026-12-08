@@ -13,6 +13,7 @@ inline constexpr int kSuccess = 0;
 inline constexpr int kFailure = 1;
 inline constexpr int kInternalError = 2;
 
+int Analyze(std::ostream& out, std::ostream& err, const std::string& word);
 int Inspect(std::ostream& out, std::ostream& err, const InspectOptions& options);
 int BuildVocabulary(std::ostream& out, std::ostream& err, const BuildVocabularyOptions& options);
 int LoadVocabulary(std::ostream& out, std::ostream& err, const LoadVocabularyOptions& options);

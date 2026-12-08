@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/words/data/types.h"
+#include "core/words/data/text_profile.h"
 
 #include <iosfwd>
 #include <vector>
@@ -22,7 +23,8 @@ public:
 
     static Vocabulary Build(std::istream& dump, std::size_t minCount = 5,
                             std::size_t pruneThreshold = DefaultPruneThreshold,
-                            VocabularyBuildStats* stats = nullptr);
+                            VocabularyBuildStats* stats = nullptr,
+                            TextProfile profile = TextProfile::Raw);
 
     std::optional<TWordId> getId(const std::string& word) const;
     const std::string& getWord(TWordId id) const { return id2word[id]; }
@@ -33,6 +35,9 @@ public:
     std::size_t getRawTokens() const { return rawTokens; }
     double getFrequency(TWordId id) const;
 
+    TextProfile getTextProfile() const { return textProfile; }
+    void requireTextProfile() const;
+
     static Vocabulary Load(std::istream& in);
     static void Save(std::ostream& out, const Vocabulary& vocabulary);
 private:
@@ -41,6 +46,8 @@ private:
     std::vector<std::size_t> counts;
     std::size_t rawTokens{0};
     std::size_t keptTokens{0};
+    TextProfile textProfile{TextProfile::Raw};
+    std::uint64_t dictionaryRevision{0};
 };
 
 }

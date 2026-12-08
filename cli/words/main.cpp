@@ -26,11 +26,20 @@ int main(int argc, char** argv) {
 
     int exitCode = WordsCli::kSuccess;
 
+    std::string analyzeWord;
+    auto* analyzeCmd = app.add_subcommand("analyze", "Show Russian dictionary analyses for one word");
+    analyzeCmd->add_option("--word", analyzeWord, "UTF-8 word")->required();
+    analyzeCmd->callback([&] {
+        exitCode = WordsCli::Analyze(std::cout, std::cerr, analyzeWord);
+    });
+
     WordsCli::InspectOptions inspect;
     auto* inspectCmd = app.add_subcommand("inspect", "Summarise a raw text dump");
     inspectCmd->add_option("--input-file", inspect.input, "Raw text file")
         ->required()->check(CLI::ExistingFile);
     inspectCmd->add_option("--top", inspect.topN, "How many frequent words to list")
+        ->capture_default_str();
+    inspectCmd->add_option("--text-profile", inspect.textProfile, "raw, ru-surface-v1 or ru-lemma-v1")
         ->capture_default_str();
     inspectCmd->callback([&] {
         exitCode = WordsCli::Inspect(std::cout, std::cerr, inspect);
@@ -46,6 +55,8 @@ int main(int argc, char** argv) {
         ->capture_default_str();
     buildVocabularyCmd->add_option("--prune-threshold", buildVocabulary.pruneThreshold,
                                    "Prune rare words when distinct words exceed this (0 = never)")
+        ->capture_default_str();
+    buildVocabularyCmd->add_option("--text-profile", buildVocabulary.textProfile, "raw, ru-surface-v1 or ru-lemma-v1")
         ->capture_default_str();
     buildVocabularyCmd->callback([&] {
         exitCode = WordsCli::BuildVocabulary(std::cout, std::cerr, buildVocabulary);
@@ -146,6 +157,8 @@ int main(int argc, char** argv) {
                               "n-gram vectors, so a word outside the vocabulary still gets one")
         ->check(CLI::ExistingFile);
     neighboursCmd->add_option("--count", neighbours.count, "How many neighbours")->capture_default_str();
+    neighboursCmd->add_option("--morphology", neighbours.morphology, "auto (from vocabulary) or ru")
+        ->capture_default_str();
     neighboursCmd->callback([&] {
         exitCode = WordsCli::Neighbours(std::cout, std::cerr, neighbours);
     });
@@ -175,6 +188,8 @@ int main(int argc, char** argv) {
     expressionCmd->add_option("--embeddings", expression.embeddings, "Trained embeddings")
         ->required()->check(CLI::ExistingFile);
     expressionCmd->add_option("--count", expression.count, "How many results")->capture_default_str();
+    expressionCmd->add_option("--morphology", expression.morphology, "auto (from vocabulary) or ru")
+        ->capture_default_str();
     expressionCmd->callback([&] {
         exitCode = WordsCli::Expression(std::cout, std::cerr, expression);
     });
@@ -186,6 +201,8 @@ int main(int argc, char** argv) {
         ->required()->check(CLI::ExistingFile);
     oddOneCmd->add_option("--embeddings", oddOne.embeddings, "Trained embeddings")
         ->required()->check(CLI::ExistingFile);
+    oddOneCmd->add_option("--morphology", oddOne.morphology, "auto (from vocabulary) or ru")
+        ->capture_default_str();
     oddOneCmd->callback([&] {
         exitCode = WordsCli::OddOne(std::cout, std::cerr, oddOne);
     });
@@ -200,6 +217,8 @@ int main(int argc, char** argv) {
         ->required()->check(CLI::ExistingFile);
     axisCmd->add_option("--restrict-to", axis.restrictTo, "Scan top-N words (0 = all)")->capture_default_str();
     axisCmd->add_option("--count", axis.count, "How many per end")->capture_default_str();
+    axisCmd->add_option("--morphology", axis.morphology, "auto (from vocabulary) or ru")
+        ->capture_default_str();
     axisCmd->callback([&] {
         exitCode = WordsCli::Axis(std::cout, std::cerr, axis);
     });

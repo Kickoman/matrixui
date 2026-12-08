@@ -61,6 +61,12 @@ Use the vocabulary and vectors from the same [Words training run](words.md).
 The optional `subwords` argument points to its `.sub` file and enables
 neighbour queries for words outside the vocabulary.
 
+A vocabulary built with `--text-profile ru-lemma-v1` enables Russian
+morphology automatically. For a vocabulary produced without the lemma
+profile, pass `morphology="ru"` to `EmbeddingModel.load`. Exact matches
+still take priority. `nearest`, `analogy`, and `expression` resolve
+Russian word forms with the same dictionary as Words CLI.
+
 ```python
 from matrixui import EmbeddingModel
 
