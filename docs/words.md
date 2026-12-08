@@ -58,6 +58,12 @@ corpus, embeddings and optional `.sub` from the same run together. Use a
 MatrixUI build with the matching dictionary revision for preparing a corpus
 or querying a lemma model.
 
+In Qt, open **Words → Data & Training** and select **Text profile** before
+using **Inspect dump** or **Build vocabulary**. The vocabulary label shows
+the profile of the currently loaded vocabulary. **Build corpus** uses that
+profile. The `ru-lemma-v1` option is available in builds with Russian
+morphology enabled.
+
 Interactive queries automatically use the profile from the vocabulary.
 For an existing model, pass `--morphology ru` to `neighbours`, `expression`,
 `oddone` or `axis`. In Qt, load the vocabulary and embeddings in Explore

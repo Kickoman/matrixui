@@ -70,6 +70,7 @@ WordsController::Info WordsController::getInfo() const
 
     if (vocabulary) {
         info.vocabularySize = vocabulary->getSize();
+        info.vocabularyTextProfile = vocabulary->getTextProfile();
         info.rawTokens = vocabulary->getRawTokens();
         info.keptTokens = vocabulary->getKeptTokens();
     }
@@ -234,16 +235,16 @@ void WordsController::requestStop()
 }
 
 
-void WordsController::inspectDump()
+void WordsController::inspectDump(const Words::TextProfile profile)
 {
     if (dumpPath.isEmpty()) {
         out() << "No text dump selected." << std::endl;
         return;
     }
     const auto path = dumpPath.toStdString();
-    runTask("Inspecting dump", false, [this, path] {
-        const auto statistics = Io::ReadFile(path, [](std::istream& in) {
-            return Words::InspectDump(in);
+    runTask("Inspecting dump", false, [this, path, profile] {
+        const auto statistics = Io::ReadFile(path, [profile](std::istream& in) {
+            return Words::InspectDump(in, 15, profile);
         });
         if (logger) {
             Words::PrintCorpusStatistics(*logger, path, statistics);
@@ -251,7 +252,7 @@ void WordsController::inspectDump()
     });
 }
 
-void WordsController::buildVocabulary()
+void WordsController::buildVocabulary(const Words::TextProfile profile)
 {
     if (dumpPath.isEmpty() || vocabularyPath.isEmpty()) {
         out() << "Need a text dump and a vocabulary path." << std::endl;
@@ -260,10 +261,11 @@ void WordsController::buildVocabulary()
     const auto dump = dumpPath.toStdString();
     const auto target = vocabularyPath.toStdString();
     const auto count = minCount;
-    runTask("Building vocabulary", false, [this, dump, target, count] {
+    runTask("Building vocabulary", false, [this, dump, target, count, profile] {
         auto built = std::make_shared<const Words::Vocabulary>(
-            Io::ReadFile(dump, [count](std::istream& in) {
-                return Words::Vocabulary::Build(in, count);
+            Io::ReadFile(dump, [count, profile](std::istream& in) {
+                return Words::Vocabulary::Build(in, count, Words::Vocabulary::DefaultPruneThreshold,
+                                                nullptr, profile);
             }));
         Io::WriteFile(target, [&built](std::ostream& file) {
             Words::Vocabulary::Save(file, *built);

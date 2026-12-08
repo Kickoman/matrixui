@@ -42,6 +42,7 @@ public:
         bool hasSubwords = false;       // n-gram vectors held (out-of-vocabulary queries work)
 
         std::size_t vocabularySize = 0;
+        Words::TextProfile vocabularyTextProfile = Words::TextProfile::Raw;
         std::size_t rawTokens = 0;
         std::size_t keptTokens = 0;
         std::size_t corpusTokens = 0;
@@ -93,8 +94,8 @@ public slots:
     void setSimilarityPath(const QString& path);
 
     // Data & Training tab -- worker thread.
-    void inspectDump();
-    void buildVocabulary();
+    void inspectDump(Words::TextProfile profile);
+    void buildVocabulary(Words::TextProfile profile);
     void loadVocabulary();
     void buildCorpus();
     void loadCorpus();
