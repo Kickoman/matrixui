@@ -11,6 +11,7 @@
 #include "core/words/markov/model.h"
 #include "core/words/query/evaluate.h"
 #include "core/words/query/queries.h"
+#include "core/words/query/word_lookup.h"
 #include "core/words/report/evaluate_report.h"
 #include "core/words/report/inspect_report.h"
 #include "core/words/report/markov_report.h"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <ostream>
 #include <random>
+#include <sstream>
 
 namespace WordsCli {
 
@@ -32,6 +34,9 @@ namespace {
 
 void PrintVocabularyInfo(std::ostream& out, const Words::Vocabulary& vocabulary) {
     out << "Size: " << vocabulary.getSize() << std::endl;
+    if (vocabulary.getTextProfile() != Words::TextProfile::Raw) {
+        out << "Text profile: " << Words::TextProfileName(vocabulary.getTextProfile()) << '\n';
+    }
     out << "First 10 ids:" << std::endl;
     for (Words::TWordId id = 0; id < std::min<Words::TWordId>(10, vocabulary.getSize()); ++id) {
         out << "  - " << vocabulary.getWord(id) << std::endl;
@@ -90,7 +95,7 @@ namespace {
 
 void RunInspect(std::ostream& out, const InspectOptions& options) {
     const auto statistics = Io::ReadFile(options.input, [&](std::istream& in) {
-        return Words::InspectDump(in, options.topN);
+        return Words::InspectDump(in, options.topN, Words::ParseTextProfile(options.textProfile));
     });
     Words::PrintCorpusStatistics(out, options.input.string(), statistics);
 }
@@ -98,7 +103,8 @@ void RunInspect(std::ostream& out, const InspectOptions& options) {
 void RunBuildVocabulary(std::ostream& out, const BuildVocabularyOptions& options) {
     Words::VocabularyBuildStats stats;
     const auto vocabulary = Io::ReadFile(options.input, [&](std::istream& in) {
-        return Words::Vocabulary::Build(in, options.minCount, options.pruneThreshold, &stats);
+        return Words::Vocabulary::Build(in, options.minCount, options.pruneThreshold, &stats,
+                                        Words::ParseTextProfile(options.textProfile));
     });
     PrintVocabularyInfo(out, vocabulary);
     if (stats.pruneRuns > 0) {
@@ -116,6 +122,7 @@ void RunLoadVocabulary(std::ostream& out, const LoadVocabularyOptions& options) 
 
 void RunBuildCorpus(std::ostream& out, const BuildCorpusOptions& options) {
     const auto vocabulary = ReadVocabulary(options.vocabulary);
+    vocabulary.requireTextProfile();
     Io::WriteFile(options.output,
                   [&](std::ostream& file) {
                       Io::ReadFile(options.input, [&](std::istream& in) {
@@ -333,21 +340,21 @@ void RunNeighbours(std::ostream& out, const NeighboursOptions& options) {
 
     out << "words " << index.getWords() << ", dim " << index.getDim() << "\n\n";
 
+    const auto morphology = Words::ParseQueryMorphology(options.morphology);
     if (options.word.empty()) {
-        Words::PrintBatteryReport(out, vocabulary, Words::RunDefaultBattery(vocabulary, index));
+        Words::PrintBatteryReport(out, vocabulary, Words::RunDefaultBattery(vocabulary, index, morphology));
         return;
     }
 
-    if (!options.subwords.empty() && !vocabulary.getId(options.word).has_value()) {
+    const auto report = Words::QueryNeighbours(vocabulary, index, options.word, options.count, morphology);
+    if (!report.status.ok && !options.subwords.empty() && report.subwordToken) {
         const auto subwords = ReadSubwords(options.subwords);
-        Words::PrintSubwordNeighbourReport(
-            out, vocabulary,
-            Words::QuerySubwordNeighbours(index, subwords, options.word, options.count));
+        Words::PrintSubwordNeighbourReport(out, vocabulary,
+            Words::QuerySubwordNeighbours(index, subwords, *report.subwordToken, options.count));
         return;
     }
 
-    Words::PrintNeighbourReport(
-        out, vocabulary, Words::QueryNeighbours(vocabulary, index, options.word, options.count));
+    Words::PrintNeighbourReport(out, vocabulary, report);
 }
 
 void RunEvaluate(std::ostream& out, const EvaluateOptions& options) {
@@ -385,7 +392,8 @@ void RunExpression(std::ostream& out, const ExpressionOptions& options) {
 
     Words::PrintExpressionReport(
         out, vocabulary,
-        Words::QueryExpression(vocabulary, index, options.expression, options.count));
+        Words::QueryExpression(vocabulary, index, options.expression, options.count,
+                               Words::ParseQueryMorphology(options.morphology)));
 }
 
 void RunOddOne(std::ostream& out, const OddOneOptions& options) {
@@ -394,7 +402,8 @@ void RunOddOne(std::ostream& out, const OddOneOptions& options) {
     RequireMatchingVocabulary(index, vocabulary);
 
     Words::PrintOddOneOutReport(
-        out, vocabulary, Words::QueryOddOneOut(vocabulary, index, options.words));
+        out, vocabulary, Words::QueryOddOneOut(vocabulary, index, options.words,
+                                                               Words::ParseQueryMorphology(options.morphology)));
 }
 
 void RunAxis(std::ostream& out, const AxisOptions& options) {
@@ -405,7 +414,7 @@ void RunAxis(std::ostream& out, const AxisOptions& options) {
     Words::PrintAxisReport(
         out, vocabulary,
         Words::QueryAxis(vocabulary, index, options.axis, options.words,
-                         options.restrictTo, options.count));
+                         options.restrictTo, options.count, Words::ParseQueryMorphology(options.morphology)));
 }
 
 template <typename Body>
@@ -426,6 +435,29 @@ int Guarded(std::ostream& err, Body&& body) {
 }
 
 }  // namespace
+
+int Analyze(std::ostream& out, std::ostream& err, const std::string& word) {
+    return Guarded(err, [&] {
+        std::istringstream input(word);
+        Words::TextTokenReader tokens(input, Words::TextProfile::RussianSurface);
+        std::string surface;
+        std::string extra;
+        if (!tokens.next(surface) || tokens.next(extra)) {
+            throw Words::ConfigError("analyze expects one token");
+        }
+        const auto analyses = Words::AnalyzeRussian(surface);
+        out << "Token: " << Words::RussianLemmaOrSurface(surface) << '\n';
+        out << "Dictionary analyses: " << analyses.size() << '\n';
+        for (const auto& analysis : analyses) {
+            out << "  " << analysis.lemma << " (lexeme " << analysis.lexemeId << ")\n";
+            for (const auto& gram : analysis.grammar) {
+                out << "    pos=" << (gram.wordInfo & 0x3f) << " form=" << unsigned(gram.formId)
+                    << " word-info=" << gram.wordInfo << " grammar=" << gram.grammar
+                    << " flags=" << unsigned(gram.flags) << '\n';
+            }
+        }
+    });
+}
 
 int Inspect(std::ostream& out, std::ostream& err, const InspectOptions& options) {
     return Guarded(err, [&] { RunInspect(out, options); });

@@ -6,6 +6,7 @@
 #include "core/words/query/status.h"
 #include "core/words/data/types.h"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,13 +27,15 @@ struct NeighbourReport {
     std::string word;
     std::size_t count{0};
     std::vector<Neighbour> neighbours;
+    std::optional<std::string> subwordToken;
 };
 
 NeighbourReport QueryNeighbours(
     const Vocabulary& vocabulary,
     const EmbeddingIndex& index,
     const std::string& word,
-    std::size_t count
+    std::size_t count,
+    bool useRussianMorphology = false
 );
 
 struct SubwordNeighbourReport {
@@ -63,7 +66,8 @@ AnalogyQueryReport QueryAnalogy(
     const std::string& a,
     const std::string& b,
     const std::string& c,
-    std::size_t count
+    std::size_t count,
+    bool useRussianMorphology = false
 );
 
 struct ExpressionReport {
@@ -79,7 +83,8 @@ ExpressionReport QueryExpression(
     const Vocabulary& vocabulary,
     const EmbeddingIndex& index,
     const std::string& expression,
-    std::size_t count
+    std::size_t count,
+    bool useRussianMorphology = false
 );
 
 struct OddOneOutReport {
@@ -91,7 +96,8 @@ struct OddOneOutReport {
 OddOneOutReport QueryOddOneOut(
     const Vocabulary& vocabulary,
     const EmbeddingIndex& index,
-    const std::string& words
+    const std::string& words,
+    bool useRussianMorphology = false
 );
 
 struct AxisReport {
@@ -109,7 +115,8 @@ AxisReport QueryAxis(
     const std::string& axisExpression,
     const std::string& words,
     std::size_t restrictTo,
-    std::size_t count
+    std::size_t count,
+    bool useRussianMorphology = false
 );
 
 struct BatteryReport {
@@ -119,7 +126,8 @@ struct BatteryReport {
 
 std::span<const std::string_view> DefaultBatteryWords();
 
-BatteryReport RunDefaultBattery(const Vocabulary& vocabulary, const EmbeddingIndex& index);
+BatteryReport RunDefaultBattery(const Vocabulary& vocabulary, const EmbeddingIndex& index,
+                               bool useRussianMorphology = false);
 
 std::vector<TFloat> Normalized(std::vector<TFloat> vector);
 bool IsAnalogyShape(const std::vector<ExpressionTerm>& terms);

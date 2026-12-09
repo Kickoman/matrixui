@@ -7,12 +7,13 @@
 
 namespace Words {
 
-CorpusStatistics InspectDump(std::istream& dump, const std::size_t topN) {
+CorpusStatistics InspectDump(std::istream& dump, const std::size_t topN, TextProfile profile) {
+    TextTokenReader tokens(dump, profile);
     std::unordered_map<std::string, std::size_t> words;
     CorpusStatistics statistics;
 
     std::string word;
-    while (dump >> word) {
+    while (tokens.next(word)) {
         words[word] += 1;
         statistics.symbols += word.size();
         ++statistics.totalWords;

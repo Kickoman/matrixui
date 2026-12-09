@@ -1,6 +1,7 @@
 #include "core/words/query/queries.h"
 
 #include "core/lib/text.h"
+#include "core/words/query/word_lookup.h"
 #include "core/words/data/vocabulary.h"
 
 #include <algorithm>
@@ -14,12 +15,13 @@ namespace {
 std::vector<TWordId> ResolveWords(
     const Vocabulary& vocabulary,
     const std::vector<std::string>& words,
-    QueryStatus& status
+    QueryStatus& status,
+    bool useRussianMorphology
 ) {
     std::vector<TWordId> ids;
     ids.reserve(words.size());
     for (const auto& word : words) {
-        const auto id = vocabulary.getId(word);
+        const auto id = ResolveQueryWord(vocabulary, word, useRussianMorphology).id;
         if (!id.has_value()) {
             status = {false, "'" + word + "' is not in the vocabulary"};
             return {};
@@ -27,6 +29,16 @@ std::vector<TWordId> ResolveWords(
         ids.push_back(*id);
     }
     return ids;
+}
+
+std::vector<std::string> SplitQueryWords(const Vocabulary& vocabulary, const std::string& words,
+                                         bool useRussianMorphology) {
+    if (vocabulary.getTextProfile() == TextProfile::Raw && !useRussianMorphology) {
+        return Text::SplitWords(words);
+    }
+    auto tokens = Text::Split(words, Text::kWhitespace);
+    std::erase_if(tokens, [](const auto& token) { return token.empty(); });
+    return tokens;
 }
 
 void SortDescending(std::vector<ScoredWord>& scored) {
@@ -139,13 +151,16 @@ NeighbourReport QueryNeighbours(
     const Vocabulary& vocabulary,
     const EmbeddingIndex& index,
     const std::string& word,
-    const std::size_t count
+    const std::size_t count,
+    bool useRussianMorphology
 ) {
     NeighbourReport report;
     report.word = word;
     report.count = count;
 
-    const auto id = vocabulary.getId(word);
+    auto resolved = ResolveQueryWord(vocabulary, word, useRussianMorphology);
+    const auto id = resolved.id;
+    report.subwordToken = std::move(resolved.subwordToken);
     if (!id.has_value()) {
         report.status = {false, "'" + word + "' is not in the vocabulary"};
         return report;
@@ -193,16 +208,17 @@ AnalogyQueryReport QueryAnalogy(
     const std::string& a,
     const std::string& b,
     const std::string& c,
-    const std::size_t count
+    const std::size_t count,
+    bool useRussianMorphology
 ) {
     AnalogyQueryReport report;
     report.a = a;
     report.b = b;
     report.c = c;
 
-    const auto idA = vocabulary.getId(a);
-    const auto idB = vocabulary.getId(b);
-    const auto idC = vocabulary.getId(c);
+    const auto idA = ResolveQueryWord(vocabulary, a, useRussianMorphology).id;
+    const auto idB = ResolveQueryWord(vocabulary, b, useRussianMorphology).id;
+    const auto idC = ResolveQueryWord(vocabulary, c, useRussianMorphology).id;
 
     if (!idA.has_value() || !idB.has_value() || !idC.has_value()) {
         report.status = {
@@ -222,13 +238,14 @@ ExpressionReport QueryExpression(
     const Vocabulary& vocabulary,
     const EmbeddingIndex& index,
     const std::string& expression,
-    const std::size_t count
+    const std::size_t count,
+    bool useRussianMorphology
 ) {
     ExpressionReport report;
     report.expression = expression;
 
     std::string error;
-    report.terms = ParseExpression(vocabulary, expression, error);
+    report.terms = ParseExpression(vocabulary, expression, error, useRussianMorphology);
     if (report.terms.empty()) {
         report.status = {false, error};
         return report;
@@ -254,17 +271,18 @@ ExpressionReport QueryExpression(
 OddOneOutReport QueryOddOneOut(
     const Vocabulary& vocabulary,
     const EmbeddingIndex& index,
-    const std::string& words
+    const std::string& words,
+    bool useRussianMorphology
 ) {
     OddOneOutReport report;
 
-    const auto tokens = Text::SplitWords(words);
+    const auto tokens = SplitQueryWords(vocabulary, words, useRussianMorphology);
     if (tokens.size() < 3) {
         report.status = {false, "need at least three words"};
         return report;
     }
 
-    const auto ids = ResolveWords(vocabulary, tokens, report.status);
+    const auto ids = ResolveWords(vocabulary, tokens, report.status, useRussianMorphology);
     if (ids.empty()) {
         return report;
     }
@@ -281,13 +299,14 @@ AxisReport QueryAxis(
     const std::string& axisExpression,
     const std::string& words,
     const std::size_t restrictTo,
-    const std::size_t count
+    const std::size_t count,
+    bool useRussianMorphology
 ) {
     AxisReport report;
     report.axis = axisExpression;
 
     std::string error;
-    const auto terms = ParseExpression(vocabulary, axisExpression, error);
+    const auto terms = ParseExpression(vocabulary, axisExpression, error, useRussianMorphology);
     if (terms.empty()) {
         report.status = {false, error};
         return report;
@@ -295,9 +314,9 @@ AxisReport QueryAxis(
 
     const auto axis = Normalized(BuildExpressionVector(index, terms));
 
-    const auto tokens = Text::SplitWords(words);
+    const auto tokens = SplitQueryWords(vocabulary, words, useRussianMorphology);
     if (!tokens.empty()) {
-        const auto ids = ResolveWords(vocabulary, tokens, report.status);
+        const auto ids = ResolveWords(vocabulary, tokens, report.status, useRussianMorphology);
         if (ids.empty()) {
             return report;
         }
@@ -324,16 +343,17 @@ std::span<const std::string_view> DefaultBatteryWords() {
     return words;
 }
 
-BatteryReport RunDefaultBattery(const Vocabulary& vocabulary, const EmbeddingIndex& index) {
+BatteryReport RunDefaultBattery(const Vocabulary& vocabulary, const EmbeddingIndex& index,
+                               bool useRussianMorphology) {
     BatteryReport report;
 
     for (const auto word : DefaultBatteryWords()) {
-        report.neighbours.push_back(QueryNeighbours(vocabulary, index, std::string(word), 8));
+        report.neighbours.push_back(QueryNeighbours(vocabulary, index, std::string(word), 8, useRussianMorphology));
     }
 
-    report.analogies.push_back(QueryAnalogy(vocabulary, index, "man", "king", "woman", 5));
-    report.analogies.push_back(QueryAnalogy(vocabulary, index, "paris", "france", "rome", 5));
-    report.analogies.push_back(QueryAnalogy(vocabulary, index, "good", "better", "bad", 5));
+    report.analogies.push_back(QueryAnalogy(vocabulary, index, "man", "king", "woman", 5, useRussianMorphology));
+    report.analogies.push_back(QueryAnalogy(vocabulary, index, "paris", "france", "rome", 5, useRussianMorphology));
+    report.analogies.push_back(QueryAnalogy(vocabulary, index, "good", "better", "bad", 5, useRussianMorphology));
     return report;
 }
 

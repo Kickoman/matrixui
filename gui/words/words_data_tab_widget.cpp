@@ -17,6 +17,12 @@
 
 namespace {
 
+QString textProfileLabel(Words::TextProfile profile)
+{
+    const auto name = Words::TextProfileName(profile);
+    return QString::fromLatin1(name.data(), name.size());
+}
+
 QString formatTime(const double seconds) {
     const int totalSeconds = static_cast<int>(seconds);
 
@@ -61,6 +67,17 @@ WordsDataTabWidget::WordsDataTabWidget(QWidget* parent)
     minCountSpin->setRange(1, 1000);
     minCountSpin->setValue(5);
 
+    textProfileCombo = new QComboBox(this);
+    for (const auto profile : {Words::TextProfile::Raw, Words::TextProfile::RussianSurface,
+                               Words::TextProfile::RussianLemma}) {
+        if (profile != Words::TextProfile::RussianLemma || Words::RussianMorphologyAvailable()) {
+            textProfileCombo->addItem(textProfileLabel(profile), static_cast<int>(profile));
+        }
+    }
+    textProfileCombo->setToolTip(
+        "Text preparation for Inspect dump and Build vocabulary. "
+        "Build corpus uses the profile saved in the vocabulary.");
+
     corpusStorageCombo = new QComboBox(this);
     corpusStorageCombo->addItem("auto", static_cast<int>(Words::CorpusStorage::Auto));
     corpusStorageCombo->addItem("mmap", static_cast<int>(Words::CorpusStorage::Mapped));
@@ -95,7 +112,7 @@ WordsDataTabWidget::WordsDataTabWidget(QWidget* parent)
     auto* dataButtonBar = new QHBoxLayout();
     auto* infoRow = new QHBoxLayout();
     auto* infoColumn = new QVBoxLayout();
-    auto* minCountForm = new QFormLayout();
+    auto* preparationForm = new QFormLayout();
     auto* trainingBar = new QHBoxLayout();
     auto* chartRow = new QHBoxLayout();
 
@@ -110,9 +127,10 @@ WordsDataTabWidget::WordsDataTabWidget(QWidget* parent)
     infoColumn->addWidget(vocabularyLabel);
     infoColumn->addWidget(corpusLabel);
     infoColumn->addWidget(embeddingsLabel);
-    minCountForm->addRow("Min word count", minCountSpin);
-    minCountForm->addRow("Corpus storage", corpusStorageCombo);
-    infoColumn->addLayout(minCountForm);
+    preparationForm->addRow("Text profile", textProfileCombo);
+    preparationForm->addRow("Min word count", minCountSpin);
+    preparationForm->addRow("Corpus storage", corpusStorageCombo);
+    infoColumn->addLayout(preparationForm);
     infoColumn->setAlignment(Qt::AlignTop);
 
     infoRow->addLayout(infoColumn);
@@ -153,7 +171,7 @@ void WordsDataTabWidget::setController(WordsController* newController)
     });
 
     connect(inspectButton, &QPushButton::clicked, [this] {
-        controller->inspectDump();
+        controller->inspectDump(selectedTextProfile());
     });
 
     connect(buildVocabularyButton, &QPushButton::clicked, [this] {
@@ -164,7 +182,7 @@ void WordsDataTabWidget::setController(WordsController* newController)
         }
         controller->setVocabularyPath(path);
         controller->setMinCount(static_cast<std::size_t>(minCountSpin->value()));
-        controller->buildVocabulary();
+        controller->buildVocabulary(selectedTextProfile());
     });
 
     connect(loadVocabularyButton, &QPushButton::clicked, [this] {
@@ -236,12 +254,18 @@ Words::CorpusStorage WordsDataTabWidget::selectedCorpusStorage() const
     return static_cast<Words::CorpusStorage>(corpusStorageCombo->currentData().toInt());
 }
 
+Words::TextProfile WordsDataTabWidget::selectedTextProfile() const
+{
+    return static_cast<Words::TextProfile>(textProfileCombo->currentData().toInt());
+}
+
 void WordsDataTabWidget::updateInfo(const WordsController::Info& info)
 {
     dumpLabel->setText(info.dumpPath.isEmpty() ? "No text dump" : "Dump: " + info.dumpPath);
     vocabularyLabel->setText(info.hasVocabulary
-        ? QString("Vocabulary: %1 words (kept %2 of %3 tokens)")
+        ? QString("Vocabulary: %1 words (kept %2 of %3 tokens) · %4")
               .arg(info.vocabularySize).arg(info.keptTokens).arg(info.rawTokens)
+              .arg(textProfileLabel(info.vocabularyTextProfile))
         : QString("No vocabulary"));
     corpusLabel->setText(info.hasCorpus
         ? QString("Corpus: %1 tokens").arg(info.corpusTokens)
@@ -267,6 +291,7 @@ void WordsDataTabWidget::updateInfo(const WordsController::Info& info)
     saveEmbeddingsButton->setEnabled(idle && info.hasEmbeddings);
     configWidget->setDisabled(!idle);
     minCountSpin->setDisabled(!idle);
+    textProfileCombo->setDisabled(!idle);
     corpusStorageCombo->setDisabled(!idle);
 
     toggleTrainingButton->setText(info.training ? "Stop training" : "Start training");

@@ -262,3 +262,16 @@ git submodule update --init
 
 Warnings from Eigen's own headers are suppressed with `-w` so they do not drown
 the project's `-Wall -Wextra` output.
+
+
+## Russian morphology
+
+Native builds enable `BUILD_RUS_MORPH` by default. The build compiles a
+Russian dictionary using vendored C++ generators and links it into Words,
+including the Python extension. See the [vendor notes](../contrib/libmorph/README.md)
+for the source revisions and update procedure.
+
+Set `-DBUILD_RUS_MORPH=OFF` for builds that only need raw and surface text
+profiles. Cross-builds default to this setting. To enable the dictionary in
+a cross-build, configure a `CMAKE_CROSSCOMPILING_EMULATOR` that runs the
+dictionary generators.

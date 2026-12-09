@@ -21,6 +21,13 @@ install(FILES "${PROJECT_SOURCE_DIR}/contrib/pybind11/LICENSE"
     DESTINATION matrixui/licenses RENAME pybind11.txt
 )
 
+if(BUILD_RUS_MORPH)
+    install(FILES "${PROJECT_SOURCE_DIR}/contrib/libmorph/LICENSE"
+        DESTINATION matrixui/licenses RENAME libmorph.txt)
+    install(FILES "${PROJECT_SOURCE_DIR}/contrib/libmorph/moonycode/LICENSE"
+        DESTINATION matrixui/licenses RENAME moonycode.txt)
+endif()
+
 if(BUILD_TESTS)
     add_test(NAME python_bindings
         COMMAND ${CMAKE_COMMAND} -E env "PYTHONPATH=${CMAKE_CURRENT_BINARY_DIR}"

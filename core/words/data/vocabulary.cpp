@@ -9,9 +9,17 @@
 #include <limits>
 
 namespace Words {
+namespace {
+
+constexpr std::uint64_t ProfiledVocabularyMagic = 0x434f56495558544dULL;
+constexpr std::uint32_t ProfiledVocabularyVersion = 1;
+
+}  // namespace
 
 Vocabulary Vocabulary::Build(std::istream &dump, const std::size_t minCount,
-                             const std::size_t pruneThreshold, VocabularyBuildStats* stats) {
+                             const std::size_t pruneThreshold, VocabularyBuildStats* stats,
+                             TextProfile profile) {
+    TextTokenReader tokens(dump, profile);
     std::unordered_map<std::string, std::size_t> frequencies;
     frequencies.reserve(1 << 20);
 
@@ -19,7 +27,7 @@ Vocabulary Vocabulary::Build(std::istream &dump, const std::size_t minCount,
     std::size_t minReduce = 1;
     std::size_t pruneRuns = 0;
     std::string word;
-    while (dump >> word) {
+    while (tokens.next(word)) {
         ++frequencies[word];
         ++rawTokens;
         if (pruneThreshold > 0 && frequencies.size() > pruneThreshold) {
@@ -69,6 +77,10 @@ Vocabulary Vocabulary::Build(std::istream &dump, const std::size_t minCount,
         vocabulary.keptTokens += info.occurrences;
     }
     vocabulary.rawTokens = rawTokens;
+    vocabulary.textProfile = profile;
+    if (profile == TextProfile::RussianLemma) {
+        vocabulary.dictionaryRevision = RussianDictionaryRevision();
+    }
     return vocabulary;
 }
 
@@ -84,12 +96,42 @@ double Vocabulary::getFrequency(const TWordId id) const {
     return 1. * counts[id] / keptTokens;
 }
 
+void Vocabulary::requireTextProfile() const {
+    if (textProfile == TextProfile::RussianLemma) {
+        RequireRussianMorphology();
+        if (dictionaryRevision != RussianDictionaryRevision()) {
+            throw ConfigError("Russian dictionary revision differs from the vocabulary; "
+                              "rebuild the vocabulary and model, or use the matching MatrixUI build");
+        }
+    }
+}
+
 Vocabulary Vocabulary::Load(std::istream &in) {
     std::uint64_t size = 0;
     std::size_t raw = 0;
     std::size_t kept = 0;
 
+    Vocabulary vocabulary;
     ReadBinaryLE(in, size);
+    if (size == ProfiledVocabularyMagic) {
+        std::uint32_t version = 0;
+        std::uint32_t profile = 0;
+        ReadBinaryLE(in, version);
+        ReadBinaryLE(in, profile);
+        ReadBinaryLE(in, vocabulary.dictionaryRevision);
+        ReadBinaryLE(in, size);
+        if (!in) {
+            throw IoError("Profiled vocabulary header is truncated");
+        }
+        if (version != ProfiledVocabularyVersion) {
+            throw IoError("Unsupported vocabulary version");
+        }
+        vocabulary.textProfile = static_cast<TextProfile>(profile);
+        if (vocabulary.textProfile != TextProfile::RussianSurface
+            && vocabulary.textProfile != TextProfile::RussianLemma) {
+            throw IoError("Unsupported vocabulary text profile");
+        }
+    }
     ReadBinaryLE(in, raw);
     ReadBinaryLE(in, kept);
 
@@ -103,7 +145,6 @@ Vocabulary Vocabulary::Load(std::istream &in) {
         throw VocabularyError("vocabulary too large for TWordId");
     }
 
-    Vocabulary vocabulary;
     vocabulary.rawTokens = raw;
     vocabulary.keptTokens = kept;
     vocabulary.id2word.reserve(size);
@@ -130,6 +171,12 @@ Vocabulary Vocabulary::Load(std::istream &in) {
 }
 
 void Vocabulary::Save(std::ostream &out, const Vocabulary &vocabulary) {
+    if (vocabulary.textProfile != TextProfile::Raw) {
+        WriteBinaryLE(out, ProfiledVocabularyMagic);
+        WriteBinaryLE(out, ProfiledVocabularyVersion);
+        WriteBinaryLE(out, static_cast<std::uint32_t>(vocabulary.textProfile));
+        WriteBinaryLE(out, vocabulary.dictionaryRevision);
+    }
     WriteBinaryLE(out, static_cast<std::uint64_t>(vocabulary.getSize()));
     WriteBinaryLE(out, vocabulary.rawTokens);
     WriteBinaryLE(out, vocabulary.keptTokens);

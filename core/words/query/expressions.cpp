@@ -1,6 +1,7 @@
 #include "core/words/query/expressions.h"
 
 #include "core/lib/text.h"
+#include "core/words/query/word_lookup.h"
 #include "core/words/data/vocabulary.h"
 
 #include <cctype>
@@ -10,7 +11,8 @@ namespace Words {
 std::vector<ExpressionTerm> ParseExpression(
     const Vocabulary& vocabulary,
     const std::string& expression,
-    std::string& error
+    std::string& error,
+    bool useRussianMorphology
 ) {
     std::vector<ExpressionTerm> terms;
     std::string token;
@@ -20,7 +22,9 @@ std::vector<ExpressionTerm> ParseExpression(
         if (token.empty()) {
             return true;
         }
-        const auto id = vocabulary.getId(Text::ToLower(token));
+        const auto id = vocabulary.getTextProfile() == TextProfile::Raw && !useRussianMorphology
+            ? vocabulary.getId(Text::ToLower(token))
+            : ResolveQueryWord(vocabulary, token, useRussianMorphology).id;
         if (!id.has_value()) {
             error = "'" + token + "' is not in the vocabulary";
             return false;

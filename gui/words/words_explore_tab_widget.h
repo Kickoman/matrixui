@@ -4,6 +4,7 @@
 
 #include <QWidget>
 
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -19,6 +20,7 @@ public:
     void updateInfo(const WordsController::Info& info);
 
 private:
+    QCheckBox* russianMorphologyCheck = nullptr;
     WordsController* controller = nullptr;
 
     QLabel* statusLabel = nullptr;

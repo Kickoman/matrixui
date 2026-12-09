@@ -39,10 +39,12 @@ private:
     QLabel* corpusLabel = nullptr;
     QLabel* embeddingsLabel = nullptr;
     QSpinBox* minCountSpin = nullptr;
+    QComboBox* textProfileCombo = nullptr;
     QComboBox* corpusStorageCombo = nullptr;
     WordsTrainConfigWidget* configWidget = nullptr;
 
     Words::CorpusStorage selectedCorpusStorage() const;
+    Words::TextProfile selectedTextProfile() const;
 
     QPushButton* toggleTrainingButton = nullptr;
     QPushButton* loadEmbeddingsButton = nullptr;

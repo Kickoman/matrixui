@@ -19,7 +19,8 @@ struct ExpressionTerm {
 std::vector<ExpressionTerm> ParseExpression(
     const Vocabulary& vocabulary,
     const std::string& expression,
-    std::string& error
+    std::string& error,
+    bool useRussianMorphology = false
 );
 
 std::vector<TFloat> BuildExpressionVector(

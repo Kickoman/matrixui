@@ -70,6 +70,20 @@ TEST_CASE("PrintNeighbours output is stable") {
         "\n");
 }
 
+TEST_CASE("PrintNeighbours separates UTF-8 words from their scores") {
+    std::istringstream dump("машина сооружение электроэнцефалограмма");
+    const auto vocabulary = Vocabulary::Build(dump, 1, 0);
+    NeighbourReport report;
+    report.id = *vocabulary.getId("машина");
+    report.word = "машина";
+    report.neighbours = {{*vocabulary.getId("сооружение"), 0.5},
+                         {*vocabulary.getId("электроэнцефалограмма"), 0.25}};
+    std::ostringstream out;
+    PrintNeighbourReport(out, vocabulary, report);
+    CHECK(out.str().find("сооружение        0.5000") != std::string::npos);
+    CHECK(out.str().find("электроэнцефалограмма 0.2500") != std::string::npos);
+}
+
 TEST_CASE("PrintNeighbours reports an unknown word") {
     const Fixture fixture;
     std::string output;

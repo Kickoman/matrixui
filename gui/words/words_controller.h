@@ -42,6 +42,7 @@ public:
         bool hasSubwords = false;       // n-gram vectors held (out-of-vocabulary queries work)
 
         std::size_t vocabularySize = 0;
+        Words::TextProfile vocabularyTextProfile = Words::TextProfile::Raw;
         std::size_t rawTokens = 0;
         std::size_t keptTokens = 0;
         std::size_t corpusTokens = 0;
@@ -93,8 +94,8 @@ public slots:
     void setSimilarityPath(const QString& path);
 
     // Data & Training tab -- worker thread.
-    void inspectDump();
-    void buildVocabulary();
+    void inspectDump(Words::TextProfile profile);
+    void buildVocabulary(Words::TextProfile profile);
     void loadVocabulary();
     void buildCorpus();
     void loadCorpus();
@@ -103,6 +104,7 @@ public slots:
     void loadEmbeddings();
 
     // Explore tab -- synchronous on the GUI thread (milliseconds).
+    void setRussianQueryMorphology(bool enabled) { useRussianMorphology = enabled; }
     void queryNeighbours(const QString& word, int count);
     void runDefaultBattery();
     void queryExpression(const QString& expression, int count);
@@ -121,6 +123,7 @@ private:
     std::ostream& out();
     void runTask(const QString& label, bool isTraining, std::function<void()> task);
     bool requireIndex();
+    void runQuery(const std::function<void()>& query);
 
     QPointer<QThread> internalRunner;
     std::atomic<bool> busyFlag{false};
@@ -146,6 +149,7 @@ private:
 
     // train() resets its own stop flag, so the trainer survives reruns.
     Words::Trainer trainer;
+    bool useRussianMorphology = false;
 
     std::shared_ptr<const Words::Vocabulary> vocabulary;
     std::shared_ptr<const Words::Corpus> corpus;

@@ -1,8 +1,10 @@
 #include "core/words/report/query_report.h"
 
 #include "core/lib/stream_format.h"
+#include "core/lib/text.h"
 #include "core/words/data/vocabulary.h"
 
+#include <algorithm>
 #include <iomanip>
 #include <ostream>
 
@@ -13,7 +15,12 @@ namespace {
 template <typename Rows, typename Score>
 void PrintScoreRows(std::ostream& out, const Vocabulary& vocabulary, const Rows& rows, Score score) {
     for (const auto& row : rows) {
-        out << "    " << std::setw(18) << std::left << vocabulary.getWord(row.id)
+        const auto& word = vocabulary.getWord(row.id);
+        const auto characters = std::ranges::count_if(word, [](unsigned char ch) {
+            return !Text::IsUtf8Continuation(ch);
+        });
+        const auto padding = characters < 18 ? 18 - characters : 1;
+        out << "    " << word << std::string(padding, ' ')
             << std::right << std::fixed << std::setprecision(4) << score(row) << '\n';
     }
 }
@@ -43,7 +50,11 @@ void PrintNeighbourReport(
         return;
     }
 
-    out << report.word << " (id " << report.id
+    out << report.word;
+    if (const auto& matched = vocabulary.getWord(report.id); matched != report.word) {
+        out << " -> " << matched;
+    }
+    out << " (id " << report.id
         << ", count " << vocabulary.getCount(report.id) << "):\n";
     PrintScoreRows(out, vocabulary, report.neighbours, SimilarityOf);
     out << '\n';
