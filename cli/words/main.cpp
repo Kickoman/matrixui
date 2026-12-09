@@ -58,6 +58,9 @@ int main(int argc, char** argv) {
         ->capture_default_str();
     buildVocabularyCmd->add_option("--text-profile", buildVocabulary.textProfile, "raw, ru-surface-v1 or ru-lemma-v1")
         ->capture_default_str();
+    buildVocabularyCmd->add_option("--threads", buildVocabulary.threads, "Preparation threads (0 = auto)")
+        ->check(CLI::Range(0, static_cast<int>(Words::MaxPreparationThreads)))->capture_default_str();
+    buildVocabularyCmd->add_flag("--progress", buildVocabulary.progress, "Show preparation progress on stderr");
     buildVocabularyCmd->callback([&] {
         exitCode = WordsCli::BuildVocabulary(std::cout, std::cerr, buildVocabulary);
     });
@@ -78,6 +81,9 @@ int main(int argc, char** argv) {
         ->required();
     buildCorpusCmd->add_option("--vocabulary", buildCorpus.vocabulary, "Built vocabulary path")
         ->required()->check(CLI::ExistingFile);
+    buildCorpusCmd->add_option("--threads", buildCorpus.threads, "Preparation threads (0 = auto)")
+        ->check(CLI::Range(0, static_cast<int>(Words::MaxPreparationThreads)))->capture_default_str();
+    buildCorpusCmd->add_flag("--progress", buildCorpus.progress, "Show preparation progress on stderr");
     buildCorpusCmd->callback([&] {
         exitCode = WordsCli::BuildCorpus(std::cout, std::cerr, buildCorpus);
     });

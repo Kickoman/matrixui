@@ -275,6 +275,18 @@ vocabulary it was built against must always be used together.
 
 </details>
 
+Both `buildvoc` and `buildcor` accept `--progress` to report preparation phases
+and file progress on stderr. Use `--threads N` to select preparation workers.
+The default is one thread. Use `0` for auto, up to eight workers, or select an
+explicit count up to 256. Parallel preparation preserves vocabulary IDs, early
+pruning and corpus order. It may help when tokenization or lemmatization is
+CPU-bound. Reading and writing still take place in order.
+
+In Qt, **Preparation threads** on **Data & Training** controls these two
+operations. The progress bar shows the share of input processed, then reports
+the active finalization or opening phase. The separate **Threads** setting in
+the training panel controls SGNS.
+
 <details>
 <summary><code>train</code> — train the embeddings</summary>
 

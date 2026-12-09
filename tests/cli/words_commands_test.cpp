@@ -10,6 +10,7 @@
 #include "tests/support/temp_dir.h"
 
 #include <filesystem>
+#include <iterator>
 #include <sstream>
 #include <string>
 
@@ -345,4 +346,53 @@ TEST_CASE("Train writes no n-gram file when subwords are off") {
     REQUIRE(WordsCli::Train(trainOut, trainErr, train) == WordsCli::kSuccess);
     CHECK(trainOut.str().find("subwords") == std::string::npos);
     CHECK_FALSE(std::filesystem::exists(dir.file("emb.bin.sub")));
+}
+
+TEST_CASE("Preparation preserves stdout and publishes complete files with opt-in progress") {
+    Tests::TempDir dir;
+    WordsCli::BuildVocabularyOptions vocabulary;
+    vocabulary.input = dir.write("input.txt", "a a b a b c");
+    vocabulary.output = dir.file("output.voc");
+    vocabulary.minCount = 1;
+    std::ostringstream quietOut, quietErr;
+    REQUIRE(WordsCli::BuildVocabulary(quietOut, quietErr, vocabulary) == WordsCli::kSuccess);
+    CHECK(quietErr.str().empty());
+
+    vocabulary.threads = 2;
+    vocabulary.progress = true;
+    std::ostringstream out, err;
+    REQUIRE(WordsCli::BuildVocabulary(out, err, vocabulary) == WordsCli::kSuccess);
+    CHECK(out.str() == quietOut.str());
+    CHECK(err.str().starts_with("Processing text 0%\n"));
+    CHECK(err.str().find("Forming vocabulary\nWriting vocabulary\nComplete\n") != std::string::npos);
+
+    WordsCli::BuildCorpusOptions corpus;
+    corpus.input = vocabulary.input;
+    corpus.vocabulary = vocabulary.output;
+    corpus.output = dir.write("output.cor", "old corpus");
+    corpus.threads = 2;
+    corpus.progress = true;
+    err.str("");
+    REQUIRE(WordsCli::BuildCorpus(out, err, corpus) == WordsCli::kSuccess);
+    CHECK(err.str().find("Finalizing corpus\nOpening corpus\nComplete\n") != std::string::npos);
+
+    const auto read = [](const auto& path) {
+        return Io::ReadFile(path, [](std::istream& in) {
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        }, std::ios::binary);
+    };
+    const auto savedCorpus = read(corpus.output);
+    const auto savedVocabulary = read(corpus.vocabulary);
+    err.str("");
+    corpus.input = dir.file("missing.txt");
+    CHECK(WordsCli::BuildCorpus(out, err, corpus) == WordsCli::kFailure);
+    CHECK(err.str().find("Complete") == std::string::npos);
+    CHECK(read(corpus.output) == savedCorpus);
+    for (const auto& entry : std::filesystem::directory_iterator(corpus.output.parent_path())) {
+        CHECK_FALSE(entry.path().filename().string().starts_with(".words-"));
+    }
+    corpus.input = vocabulary.input;
+    corpus.output = corpus.vocabulary;
+    CHECK(WordsCli::BuildCorpus(out, err, corpus) == WordsCli::kFailure);
+    CHECK(read(corpus.vocabulary) == savedVocabulary);
 }

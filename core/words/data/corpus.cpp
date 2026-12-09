@@ -4,6 +4,7 @@
 #include "core/lib/file_stream.h"
 #include "core/lib/write.h"
 #include "core/words/data/vocabulary.h"
+#include "core/words/data/prepare_text.h"
 
 #include <istream>
 #include <ostream>
@@ -57,31 +58,50 @@ TCorpus EncodeCorpus(std::istream &dump, const Vocabulary &vocabulary) {
 
 std::uint64_t EncodeCorpusToStream(std::istream& dump, const Vocabulary& vocabulary,
                                    std::ostream& out, const std::size_t bufferTokens) {
+    return EncodeCorpusToStream(dump, vocabulary, out, bufferTokens, {});
+}
+
+std::uint64_t EncodeCorpusToStream(std::istream& dump, const Vocabulary& vocabulary,
+                                   std::ostream& out, std::size_t bufferTokens,
+                                   const PreparationOptions& options) {
     vocabulary.requireTextProfile();
-    TextTokenReader tokens(dump, vocabulary.getTextProfile());
+    const auto threads = ResolvePreparationThreads(options.threads);
+    PreparationReporter reporter(options);
     WriteBinaryLE(out, CorpusMagic);
     WriteBinaryLE(out, CorpusVersion);
     WriteBinaryLE(out, std::uint64_t{0});
 
-    TCorpus buffer;
-    buffer.reserve(bufferTokens);
     std::uint64_t total = 0;
+    const auto write = [&](const TCorpus& ids) {
+        WriteBulkLE(out, ids);
+        if (!out) {
+            throw IoError("Failed while writing the corpus");
+        }
+        total += ids.size();
+    };
+    const auto encode = [&](TCorpus& ids, const std::string& word) {
+        if (const auto id = vocabulary.getId(word)) {
+            ids.push_back(*id);
+        }
+    };
 
-    std::string word;
-    while (tokens.next(word)) {
-        const auto id = vocabulary.getId(word);
-        if (!id.has_value()) {
-            continue;
-        }
-        buffer.push_back(*id);
-        if (buffer.size() >= bufferTokens) {
-            WriteBulkLE(out, buffer);
-            total += buffer.size();
-            buffer.clear();
-        }
+    if (threads == 1) {
+        TCorpus buffer;
+        buffer.reserve(bufferTokens);
+        PreparationDetail::ScanText(dump, vocabulary.getTextProfile(), reporter, bool(options.onProgress),
+            [&](const std::string& word) {
+                encode(buffer, word);
+                if (!buffer.empty() && buffer.size() >= bufferTokens) {
+                    write(buffer);
+                    buffer.clear();
+                }
+            });
+        write(buffer);
+    } else {
+        PreparationDetail::ProcessTextBlocks<TCorpus>(dump, vocabulary.getTextProfile(), threads,
+                                                     reporter, encode, write);
     }
-    WriteBulkLE(out, buffer);
-    total += buffer.size();
+    reporter.phase(PreparationPhase::FinalizingCorpus);
 
     out.seekp(8);
     WriteBinaryLE(out, total);

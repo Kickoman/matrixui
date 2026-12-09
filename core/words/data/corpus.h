@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/lib/mapped_file.h"
+#include "core/words/data/preparation.h"
 #include "core/words/data/types.h"
 
 #include <cstddef>
@@ -16,10 +17,16 @@ class Vocabulary;
 using TCorpus = std::vector<TWordId>;
 
 TCorpus EncodeCorpus(std::istream& dump, const Vocabulary& vocabulary);
+inline constexpr std::size_t DefaultCorpusBufferTokens = 1 << 18;
+
 void SaveCorpus(std::ostream& out, const TCorpus& corpus);
 TCorpus LoadCorpus(std::istream& in);
 std::uint64_t EncodeCorpusToStream(std::istream& dump, const Vocabulary& vocabulary,
-                                   std::ostream& out, std::size_t bufferTokens = 1 << 18);
+                                   std::ostream& out, std::size_t bufferTokens = DefaultCorpusBufferTokens);
+std::uint64_t EncodeCorpusToStream(std::istream& dump, const Vocabulary& vocabulary,
+                                   std::ostream& out, std::size_t bufferTokens,
+                                   const PreparationOptions& options);
+
 
 enum class CorpusStorage { Auto, Mapped, Loaded };
 

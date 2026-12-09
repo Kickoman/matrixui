@@ -1,6 +1,7 @@
 add_library(matrixgui_words ${MATRIXGUI_LIB_TYPE}
     config.cpp
 
+    data/preparation.cpp
     data/text_profile.cpp
     data/inspect.cpp
     data/vocabulary.cpp

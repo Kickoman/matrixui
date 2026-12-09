@@ -33,6 +33,22 @@ struct RussianAnalysis {
 std::vector<RussianAnalysis> AnalyzeRussian(std::string_view word);
 std::string RussianLemmaOrSurface(const std::string& surface);
 
+inline constexpr std::size_t LemmaCacheLimit = 64 * 1024;
+
+class TextFragmentTokenizer {
+public:
+    explicit TextFragmentTokenizer(TextProfile profile, std::size_t cacheLimit = LemmaCacheLimit);
+    void reset(std::string_view fragment, bool firstFragment);
+    bool next(std::string& word);
+
+private:
+    TextProfile profile;
+    std::size_t cacheLimit;
+    std::vector<std::string_view> tokens;
+    std::size_t nextToken{0};
+    std::unordered_map<std::string, std::string> lemmas;
+};
+
 class TextTokenReader {
 public:
     TextTokenReader(std::istream& input, TextProfile profile);
@@ -44,9 +60,7 @@ private:
     std::istream& input;
     TextProfile profile;
     std::string fragment;
-    std::vector<std::string_view> tokens;
-    std::size_t nextToken{0};
-    std::unordered_map<std::string, std::string> lemmas;
+    TextFragmentTokenizer tokenizer;
     bool firstFragment{true};
 };
 

@@ -78,6 +78,12 @@ WordsDataTabWidget::WordsDataTabWidget(QWidget* parent)
         "Text preparation for Inspect dump and Build vocabulary. "
         "Build corpus uses the profile saved in the vocabulary.");
 
+    preparationThreadsSpin = new QSpinBox(this);
+    preparationThreadsSpin->setRange(0, static_cast<int>(Words::MaxPreparationThreads));
+    preparationThreadsSpin->setSpecialValueText("auto");
+    preparationThreadsSpin->setValue(1);
+    preparationThreadsSpin->setToolTip("Worker threads for building the vocabulary and corpus");
+
     corpusStorageCombo = new QComboBox(this);
     corpusStorageCombo->addItem("auto", static_cast<int>(Words::CorpusStorage::Auto));
     corpusStorageCombo->addItem("mmap", static_cast<int>(Words::CorpusStorage::Mapped));
@@ -129,6 +135,7 @@ WordsDataTabWidget::WordsDataTabWidget(QWidget* parent)
     infoColumn->addWidget(embeddingsLabel);
     preparationForm->addRow("Text profile", textProfileCombo);
     preparationForm->addRow("Min word count", minCountSpin);
+    preparationForm->addRow("Preparation threads", preparationThreadsSpin);
     preparationForm->addRow("Corpus storage", corpusStorageCombo);
     infoColumn->addLayout(preparationForm);
     infoColumn->setAlignment(Qt::AlignTop);
@@ -159,6 +166,7 @@ void WordsDataTabWidget::setController(WordsController* newController)
 
     configWidget->setConfig(controller->getInfo().config);
     minCountSpin->setValue(static_cast<int>(controller->getInfo().minCount));
+    preparationThreadsSpin->setValue(static_cast<int>(controller->getInfo().preparationThreads));
     corpusStorageCombo->setCurrentIndex(corpusStorageCombo->findData(
         static_cast<int>(controller->getInfo().corpusStorage)));
 
@@ -182,6 +190,7 @@ void WordsDataTabWidget::setController(WordsController* newController)
         }
         controller->setVocabularyPath(path);
         controller->setMinCount(static_cast<std::size_t>(minCountSpin->value()));
+        controller->setPreparationThreads(static_cast<std::size_t>(preparationThreadsSpin->value()));
         controller->buildVocabulary(selectedTextProfile());
     });
 
@@ -203,6 +212,7 @@ void WordsDataTabWidget::setController(WordsController* newController)
         }
         controller->setCorpusPath(path);
         controller->setCorpusStorage(selectedCorpusStorage());
+        controller->setPreparationThreads(static_cast<std::size_t>(preparationThreadsSpin->value()));
         controller->buildCorpus();
     });
 
@@ -291,6 +301,7 @@ void WordsDataTabWidget::updateInfo(const WordsController::Info& info)
     saveEmbeddingsButton->setEnabled(idle && info.hasEmbeddings);
     configWidget->setDisabled(!idle);
     minCountSpin->setDisabled(!idle);
+    preparationThreadsSpin->setDisabled(!idle);
     textProfileCombo->setDisabled(!idle);
     corpusStorageCombo->setDisabled(!idle);
 
@@ -300,7 +311,22 @@ void WordsDataTabWidget::updateInfo(const WordsController::Info& info)
 
     statusLabel->setText(info.busyLabel);
     if (info.busy && !info.training) {
-        progressBar->setRange(0, 0);   // indeterminate
+        progressBar->setRange(0, 0);
+        etaLabel->clear();
+        if (info.preparationProgress) {
+            const auto& progress = *info.preparationProgress;
+            const auto phase = Words::PreparationPhaseName(progress.phase);
+            statusLabel->setText(QString::fromLatin1(phase.data(), phase.size()));
+            if (const auto percent = progress.percent()) {
+                progressBar->setRange(0, 100);
+                progressBar->setValue(*percent);
+            } else if (progress.phase == Words::PreparationPhase::ProcessingText) {
+                etaLabel->setText(QString("%1 tokens").arg(progress.tokensProcessed));
+            } else if (progress.phase == Words::PreparationPhase::Complete) {
+                progressBar->setRange(0, 100);
+                progressBar->setValue(100);
+            }
+        }
     } else if (!info.busy) {
         progressBar->setRange(0, 1000);
         progressBar->setValue(0);
