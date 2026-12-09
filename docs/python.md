@@ -59,18 +59,21 @@ options reproduce the same sequence. Generation can stop early with
 
 Use the vocabulary and vectors from the same [Words training run](words.md).
 The optional `subwords` argument points to its `.sub` file and enables
-neighbour queries for words outside the vocabulary.
+vector lookup and neighbour queries for words outside the vocabulary.
 
 A vocabulary built with `--text-profile ru-lemma-v1` enables Russian
 morphology automatically. For a vocabulary produced without the lemma
 profile, pass `morphology="ru"` to `EmbeddingModel.load`. Exact matches
-still take priority. `nearest`, `analogy`, and `expression` resolve
-Russian word forms with the same dictionary as Words CLI.
+still take priority. `vector`, `nearest`, `analogy`, and `expression`
+resolve Russian word forms with the same dictionary as Words CLI.
 
 ```python
 from matrixui import EmbeddingModel
 
 model = EmbeddingModel.load("built.voc", "emb.bin", subwords="emb.bin.sub")
+embedding = model.vector("king")
+print(embedding.shape, embedding.dtype)  # (model.dimension,), float32
+
 print(model.nearest("king", top_k=5))
 print(model.analogy("man", "king", "woman", top_k=5))
 
@@ -80,6 +83,12 @@ print(result.cos_mul)
 ```
 
 Each ranked list contains `(word, score)` tuples in descending score order.
+`vector(word)` returns a copy of the word's normalized vector as a
+one-dimensional NumPy array. A nonzero vector has unit L2 norm. If word
+lookup finds no vocabulary entry, it composes a vector from the loaded
+n-grams using the same token as `nearest` and normalizes it. If the word has
+no available vector, it raises `ValueError`.
+
 `analogy(a, b, c)` queries `b - a + c`. `cos_mul` is available for expressions
 with analogy shape and is an empty list for other expressions. Omit
 `subwords` for models trained without n-grams.

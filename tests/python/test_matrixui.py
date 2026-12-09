@@ -88,6 +88,23 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             without_subwords.nearest("kings")
 
+    def test_word_vectors_match_cosine_queries(self):
+        model = EmbeddingModel.load(self.vocabulary, self.embeddings, subwords=self.subwords)
+        for word in ("king", "kings"):
+            with self.subTest(word=word):
+                vector = model.vector(word)
+                self.assertEqual(vector.shape, (model.dimension,))
+                self.assertEqual(vector.dtype, np.dtype("float32"))
+                self.assertAlmostEqual(float(np.linalg.norm(vector)), 1.0, places=6)
+                neighbour, similarity = model.nearest(word, top_k=1)[0]
+                self.assertAlmostEqual(float(vector @ model.vector(neighbour)), similarity, places=6)
+                vector.fill(0)
+                self.assertAlmostEqual(float(np.linalg.norm(model.vector(word))), 1.0, places=6)
+
+        without_subwords = EmbeddingModel.load(self.vocabulary, self.embeddings)
+        with self.assertRaises(ValueError):
+            without_subwords.vector("kings")
+
     def test_russian_profiles_and_legacy_lookup(self):
         diagnostic = subprocess.run(
             [WORDS, "analyze", "--word", "стали"], capture_output=True, encoding="utf-8"
@@ -100,7 +117,7 @@ class ModelTests(unittest.TestCase):
 
         text = self.workdir / "russian.txt"
         text.write_text("машина машиной сталь трактор дорога колесо\n" * 60, encoding="utf-8")
-        for profile in ("raw", "ru-lemma-v1"):
+        for profile in ("raw", "ru-surface-v1", "ru-lemma-v1"):
             with self.subTest(profile=profile):
                 vocabulary = self.workdir / f"{profile}.voc"
                 corpus = self.workdir / f"{profile}.cor"
@@ -114,11 +131,18 @@ class ModelTests(unittest.TestCase):
                     "--sample", 0, "--buckets", 64)
                 query_flags = ()
                 model = EmbeddingModel.load(vocabulary, embeddings)
-                if profile == "raw":
+                if profile != "ru-lemma-v1":
                     with self.assertRaises(ValueError):
                         model.nearest("машинами")
+                    with self.assertRaises(ValueError):
+                        model.vector("машинами")
+                    exact_vector = model.vector("машиной")
+                    if profile == "ru-surface-v1":
+                        np.testing.assert_array_equal(model.vector("МАШИНА!"), model.vector("машина"))
                     model = EmbeddingModel.load(vocabulary, embeddings, morphology="ru")
+                    np.testing.assert_array_equal(model.vector("машиной"), exact_vector)
                     query_flags = ("--morphology", "ru")
+                np.testing.assert_array_equal(model.vector("машинами"), model.vector("машина"))
                 reference = run(WORDS, "neighbours", "--word", "машинами", "--count", 2,
                                 "--vocabulary", vocabulary, "--embeddings", embeddings, *query_flags)
                 self.assertIn("машинами -> машина", reference)
@@ -126,7 +150,7 @@ class ModelTests(unittest.TestCase):
                 self.assertEqual([(word, f"{score:.4f}") for word, score in scores],
                                  [tuple(line.split()) for line in reference.splitlines()[-2:]])
                 self.assertTrue(model.expression("машинами + сталь", top_k=2).cos_add)
-                if profile == "raw":
+                if profile != "ru-lemma-v1":
                     self.assertIn("машиной (id", run(
                         WORDS, "neighbours", "--word", "машиной", "--vocabulary", vocabulary,
                         "--embeddings", embeddings, *query_flags))
@@ -134,7 +158,13 @@ class ModelTests(unittest.TestCase):
                     with_subwords = EmbeddingModel.load(
                         vocabulary, embeddings, subwords=embeddings.with_suffix(".emb.sub"))
                     self.assertEqual(with_subwords.nearest("машинами"), with_subwords.nearest("машина"))
-                    self.assertTrue(with_subwords.nearest("квантотостерами", top_k=2))
+                    word = "КВАНТОТОСТЕРАМИ!"
+                    vector = with_subwords.vector(word)
+                    np.testing.assert_array_equal(vector, with_subwords.vector("квантотостерами"))
+                    neighbour, score = with_subwords.nearest(word, top_k=1)[0]
+                    self.assertAlmostEqual(float(vector @ with_subwords.vector(neighbour)), score, places=6)
+                    with self.assertRaises(ValueError):
+                        with_subwords.vector("машина сталь")
 
     def test_classifier_matches_cli(self):
         fixture_dir = GOLDEN / "classifier" / "fixtures"

@@ -4,12 +4,15 @@
 #include "core/words/query/word_lookup.h"
 #include "core/words/error.h"
 
+#include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -62,6 +65,25 @@ public:
     std::size_t dimension() const { return index.getDim(); }
     std::size_t vocabularySize() const { return vocabulary.getSize(); }
     bool hasSubwords() const { return subwords.has_value(); }
+
+    py::array_t<Words::TFloat> vector(const std::string& word) const {
+        const auto resolved = Words::ResolveQueryWord(vocabulary, word, useRussianMorphology);
+        std::vector<Words::TFloat> composed;
+        std::span<const Words::TFloat> values;
+        if (resolved.id) {
+            values = {index.getNormalized().row(*resolved.id), dimension()};
+        } else if (subwords && resolved.subwordToken) {
+            composed = Words::Normalized(subwords->compose(*resolved.subwordToken));
+            values = composed;
+        }
+        if (values.empty()) {
+            throw std::invalid_argument("No embedding available for '" + word + "'");
+        }
+
+        py::array_t<Words::TFloat> result(values.size());
+        std::ranges::copy(values, result.mutable_data());
+        return result;
+    }
 
     NamedScores nearest(const std::string& word, const std::size_t topK) const {
         const auto report = Words::QueryNeighbours(vocabulary, index, word, topK, useRussianMorphology);
@@ -133,6 +155,8 @@ void BindEmbeddings(py::module_& module) {
         .def_property_readonly("dimension", &EmbeddingModel::dimension)
         .def_property_readonly("vocabulary_size", &EmbeddingModel::vocabularySize)
         .def_property_readonly("has_subwords", &EmbeddingModel::hasSubwords)
+        .def("vector", &EmbeddingModel::vector, py::arg("word"),
+             "Return a normalized float32 NumPy vector for a word.")
         .def("nearest", &EmbeddingModel::nearest, py::arg("word"), py::kw_only(),
              py::arg("top_k") = 10, ReleaseGil())
         .def("analogy", &EmbeddingModel::analogy, py::arg("a"), py::arg("b"), py::arg("c"),
