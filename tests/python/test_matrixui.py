@@ -88,6 +88,23 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             without_subwords.nearest("kings")
 
+    def test_word_vectors_match_cosine_queries(self):
+        model = EmbeddingModel.load(self.vocabulary, self.embeddings, subwords=self.subwords)
+        for word in ("king", "kings"):
+            with self.subTest(word=word):
+                vector = model.vector(word)
+                self.assertEqual(vector.shape, (model.dimension,))
+                self.assertEqual(vector.dtype, np.dtype("float32"))
+                self.assertAlmostEqual(float(np.linalg.norm(vector)), 1.0, places=6)
+                neighbour, similarity = model.nearest(word, top_k=1)[0]
+                self.assertAlmostEqual(float(vector @ model.vector(neighbour)), similarity, places=6)
+                vector.fill(0)
+                self.assertAlmostEqual(float(np.linalg.norm(model.vector(word))), 1.0, places=6)
+
+        without_subwords = EmbeddingModel.load(self.vocabulary, self.embeddings)
+        with self.assertRaises(ValueError):
+            without_subwords.vector("kings")
+
     def test_classifier_matches_cli(self):
         fixture_dir = GOLDEN / "classifier" / "fixtures"
         weights = fixture_dir / "network.wgt"

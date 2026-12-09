@@ -65,6 +65,9 @@ neighbour queries for words outside the vocabulary.
 from matrixui import EmbeddingModel
 
 model = EmbeddingModel.load("built.voc", "emb.bin", subwords="emb.bin.sub")
+embedding = model.vector("king")
+print(embedding.shape, embedding.dtype)  # (model.dimension,), float32
+
 print(model.nearest("king", top_k=5))
 print(model.analogy("man", "king", "woman", top_k=5))
 
@@ -74,6 +77,11 @@ print(result.cos_mul)
 ```
 
 Each ranked list contains `(word, score)` tuples in descending score order.
+`vector(word)` returns a copy of the word's normalized vector as a
+one-dimensional NumPy array. A nonzero vector has unit L2 norm. For a word
+outside the vocabulary, it composes a vector from the loaded n-grams and
+normalizes it. If the word has no available vector, it raises `ValueError`.
+
 `analogy(a, b, c)` queries `b - a + c`. `cos_mul` is available for expressions
 with analogy shape and is an empty list for other expressions. Omit
 `subwords` for models trained without n-grams.
