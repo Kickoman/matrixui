@@ -14,8 +14,6 @@
 namespace Words {
 namespace {
 
-constexpr std::size_t LemmaCacheLimit = 64 * 1024;
-
 std::uint16_t RussianLetter(std::string_view text, std::size_t offset) {
     if (text.size() - offset < 2) {
         return 0;
@@ -187,43 +185,61 @@ std::string RussianLemmaOrSurface(const std::string& surface) {
     return surface;
 }
 
-TextTokenReader::TextTokenReader(std::istream& input, TextProfile profile)
-    : input(input), profile(profile) {
+TextFragmentTokenizer::TextFragmentTokenizer(TextProfile profile, std::size_t cacheLimit)
+    : profile(profile), cacheLimit(cacheLimit) {
     if (profile == TextProfile::RussianLemma) {
         RequireRussianMorphology();
     }
 }
 
+void TextFragmentTokenizer::reset(std::string_view fragment, bool firstFragment) {
+    nextToken = 0;
+    if (profile == TextProfile::Raw) {
+        tokens.assign(1, fragment);
+        return;
+    }
+    if (firstFragment && fragment.starts_with("\xef\xbb\xbf")) {
+        fragment.remove_prefix(3);
+    }
+    SplitRussianFragment(fragment, tokens);
+}
+
+bool TextFragmentTokenizer::next(std::string& word) {
+    if (nextToken == tokens.size()) {
+        return false;
+    }
+    const auto token = tokens[nextToken++];
+    word = profile == TextProfile::Raw ? std::string(token) : LowerRussian(token);
+    if (profile == TextProfile::RussianLemma && word.size() <= 96) {
+        if (const auto known = lemmas.find(word); known != lemmas.end()) {
+            word = known->second;
+        } else {
+            auto lemma = RussianLemmaOrSurface(word);
+            if (lemmas.size() < cacheLimit) {
+                lemmas.emplace(word, lemma);
+            }
+            word = std::move(lemma);
+        }
+    }
+    return true;
+}
+
+TextTokenReader::TextTokenReader(std::istream& input, TextProfile profile)
+    : input(input), profile(profile), tokenizer(profile) {}
+
 bool TextTokenReader::next(std::string& word) {
     if (profile == TextProfile::Raw) {
         return static_cast<bool>(input >> word);
     }
-    while (nextToken == tokens.size()) {
+    while (!tokenizer.next(word)) {
         if (!(input >> fragment)) {
             if (input.bad() || !input.eof()) {
                 throw IoError("Failed while reading the text corpus");
             }
             return false;
         }
-        auto view = std::string_view(fragment);
-        if (firstFragment && view.starts_with("\xef\xbb\xbf")) {
-            view.remove_prefix(3);
-        }
+        tokenizer.reset(fragment, firstFragment);
         firstFragment = false;
-        SplitRussianFragment(view, tokens);
-        nextToken = 0;
-    }
-    word = LowerRussian(tokens[nextToken++]);
-    if (profile == TextProfile::RussianLemma && word.size() <= 96) {
-        if (const auto known = lemmas.find(word); known != lemmas.end()) {
-            word = known->second;
-        } else {
-            auto lemma = RussianLemmaOrSurface(word);
-            if (lemmas.size() < LemmaCacheLimit) {
-                lemmas.emplace(word, lemma);
-            }
-            word = std::move(lemma);
-        }
     }
     return true;
 }

@@ -3,6 +3,7 @@ add_executable(MatrixGui_tests
 
     words/vocabulary_test.cpp
     words/text_profile_test.cpp
+    words/preparation_test.cpp
     words/subwords_test.cpp
     words/corpus_test.cpp
     words/embeddings_test.cpp

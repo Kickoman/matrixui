@@ -1,6 +1,7 @@
 #include "cli/words/commands.h"
 
 #include "core/lib/file_stream.h"
+#include "core/lib/staged_output.h"
 #include "core/lib/random.h"
 
 #include "core/words/error.h"
@@ -100,37 +101,69 @@ void RunInspect(std::ostream& out, const InspectOptions& options) {
     Words::PrintCorpusStatistics(out, options.input.string(), statistics);
 }
 
-void RunBuildVocabulary(std::ostream& out, const BuildVocabularyOptions& options) {
+Words::PreparationOptions MakePreparationOptions(
+    const std::filesystem::path& input, std::size_t threads, bool progress, std::ostream& err
+) {
+    Words::PreparationOptions options;
+    options.threads = threads;
+    if (progress) {
+        options.inputBytes = Io::RegularFileSize(input);
+        options.onProgress = [&err](const Words::PreparationProgress& event) {
+            err << Words::PreparationPhaseName(event.phase);
+            if (const auto percent = event.percent()) {
+                err << ' ' << *percent << '%';
+            } else if (event.phase == Words::PreparationPhase::ProcessingText) {
+                err << " (" << event.tokensProcessed << " tokens)";
+            }
+            err << '\n';
+        };
+    }
+    return options;
+}
+
+void RunBuildVocabulary(std::ostream& out, std::ostream& err, const BuildVocabularyOptions& options) {
+    const auto preparation = MakePreparationOptions(options.input, options.threads, options.progress, err);
+    const Io::StagedOutput staged(options.output, {options.input});
     Words::VocabularyBuildStats stats;
     const auto vocabulary = Io::ReadFile(options.input, [&](std::istream& in) {
         return Words::Vocabulary::Build(in, options.minCount, options.pruneThreshold, &stats,
-                                        Words::ParseTextProfile(options.textProfile));
+                                        Words::ParseTextProfile(options.textProfile), preparation);
     });
+    const Words::PreparationReporter reporter(preparation);
+    reporter.phase(Words::PreparationPhase::WritingVocabulary);
+    Io::WriteClosedFile(staged.path(), [&](std::ostream& file) {
+        Words::Vocabulary::Save(file, vocabulary);
+    }, std::ios::binary);
+    staged.publish();
+
     PrintVocabularyInfo(out, vocabulary);
     if (stats.pruneRuns > 0) {
         out << "Pruned " << stats.pruneRuns << " times (final min-reduce "
             << stats.finalMinReduce << ")" << std::endl;
     }
-    Io::WriteFile(options.output,
-                  [&](std::ostream& file) { Words::Vocabulary::Save(file, vocabulary); },
-                  std::ios::binary);
+    reporter.phase(Words::PreparationPhase::Complete);
 }
 
 void RunLoadVocabulary(std::ostream& out, const LoadVocabularyOptions& options) {
     PrintVocabularyInfo(out, ReadVocabulary(options.input));
 }
 
-void RunBuildCorpus(std::ostream& out, const BuildCorpusOptions& options) {
+void RunBuildCorpus(std::ostream& out, std::ostream& err, const BuildCorpusOptions& options) {
+    const auto preparation = MakePreparationOptions(options.input, options.threads, options.progress, err);
     const auto vocabulary = ReadVocabulary(options.vocabulary);
     vocabulary.requireTextProfile();
-    Io::WriteFile(options.output,
-                  [&](std::ostream& file) {
-                      Io::ReadFile(options.input, [&](std::istream& in) {
-                          Words::EncodeCorpusToStream(in, vocabulary, file);
-                      });
-                  },
-                  std::ios::binary);
-    PrintCorpusInfo(out, Words::Corpus::Open(options.output));
+    const Io::StagedOutput staged(options.output, {options.input, options.vocabulary});
+    Io::WriteClosedFile(staged.path(), [&](std::ostream& file) {
+        Io::ReadFile(options.input, [&](std::istream& in) {
+            Words::EncodeCorpusToStream(in, vocabulary, file, Words::DefaultCorpusBufferTokens, preparation);
+        });
+    }, std::ios::binary);
+    const Words::PreparationReporter reporter(preparation);
+    reporter.phase(Words::PreparationPhase::OpeningCorpus);
+    const auto corpus = Words::Corpus::Open(staged.path());
+    staged.publish();
+    PrintCorpusInfo(out, corpus);
+    reporter.phase(Words::PreparationPhase::Complete);
 }
 
 void RunLoadCorpus(std::ostream& out, const LoadCorpusOptions& options) {
@@ -464,7 +497,7 @@ int Inspect(std::ostream& out, std::ostream& err, const InspectOptions& options)
 }
 
 int BuildVocabulary(std::ostream& out, std::ostream& err, const BuildVocabularyOptions& options) {
-    return Guarded(err, [&] { RunBuildVocabulary(out, options); });
+    return Guarded(err, [&] { RunBuildVocabulary(out, err, options); });
 }
 
 int LoadVocabulary(std::ostream& out, std::ostream& err, const LoadVocabularyOptions& options) {
@@ -472,7 +505,7 @@ int LoadVocabulary(std::ostream& out, std::ostream& err, const LoadVocabularyOpt
 }
 
 int BuildCorpus(std::ostream& out, std::ostream& err, const BuildCorpusOptions& options) {
-    return Guarded(err, [&] { RunBuildCorpus(out, options); });
+    return Guarded(err, [&] { RunBuildCorpus(out, err, options); });
 }
 
 int LoadCorpus(std::ostream& out, std::ostream& err, const LoadCorpusOptions& options) {

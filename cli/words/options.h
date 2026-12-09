@@ -18,6 +18,8 @@ struct BuildVocabularyOptions {
     std::size_t minCount{5};
     std::size_t pruneThreshold{Words::Vocabulary::DefaultPruneThreshold};
     std::string textProfile{"raw"};
+    std::size_t threads{1};
+    bool progress{false};
 };
 
 struct InspectOptions {
@@ -34,6 +36,8 @@ struct BuildCorpusOptions {
     std::filesystem::path input;
     std::filesystem::path output;
     std::filesystem::path vocabulary;
+    std::size_t threads{1};
+    bool progress{false};
 };
 
 struct LoadCorpusOptions {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/words/data/preparation.h"
 #include "core/words/data/types.h"
 #include "core/words/data/text_profile.h"
 
@@ -25,6 +26,10 @@ public:
                             std::size_t pruneThreshold = DefaultPruneThreshold,
                             VocabularyBuildStats* stats = nullptr,
                             TextProfile profile = TextProfile::Raw);
+
+    static Vocabulary Build(std::istream& dump, std::size_t minCount, std::size_t pruneThreshold,
+                            VocabularyBuildStats* stats, TextProfile profile,
+                            const PreparationOptions& options);
 
     std::optional<TWordId> getId(const std::string& word) const;
     const std::string& getWord(TWordId id) const { return id2word[id]; }

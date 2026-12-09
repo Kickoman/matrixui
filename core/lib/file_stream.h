@@ -76,4 +76,16 @@ void WriteFile(const std::filesystem::path& path, F&& write, const std::ios::ope
     }
 }
 
+template <typename F>
+void WriteClosedFile(const std::filesystem::path& path, F&& write,
+                     const std::ios::openmode mode = {}) {
+    WriteFile(path, [&](std::ofstream& file) {
+        std::forward<F>(write)(file);
+        file.close();
+        if (!file) {
+            throw Error("Failed while closing the output file");
+        }
+    }, mode);
+}
+
 }  // namespace Io

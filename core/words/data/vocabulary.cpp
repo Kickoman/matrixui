@@ -1,5 +1,6 @@
 #include "core/words/error.h"
 #include "core/words/data/vocabulary.h"
+#include "core/words/data/prepare_text.h"
 #include "core/lib/write.h"
 
 #include <istream>
@@ -19,15 +20,22 @@ constexpr std::uint32_t ProfiledVocabularyVersion = 1;
 Vocabulary Vocabulary::Build(std::istream &dump, const std::size_t minCount,
                              const std::size_t pruneThreshold, VocabularyBuildStats* stats,
                              TextProfile profile) {
-    TextTokenReader tokens(dump, profile);
-    std::unordered_map<std::string, std::size_t> frequencies;
+    return Build(dump, minCount, pruneThreshold, stats, profile, {});
+}
+
+Vocabulary Vocabulary::Build(std::istream& dump, std::size_t minCount,
+                             std::size_t pruneThreshold, VocabularyBuildStats* stats,
+                             TextProfile profile, const PreparationOptions& options) {
+    using Frequencies = std::unordered_map<std::string, std::size_t>;
+    const auto threads = ResolvePreparationThreads(options.threads);
+    PreparationReporter reporter(options);
+    Frequencies frequencies;
     frequencies.reserve(1 << 20);
 
     std::size_t rawTokens = 0;
     std::size_t minReduce = 1;
     std::size_t pruneRuns = 0;
-    std::string word;
-    while (tokens.next(word)) {
+    const auto count = [&](const std::string& word) {
         ++frequencies[word];
         ++rawTokens;
         if (pruneThreshold > 0 && frequencies.size() > pruneThreshold) {
@@ -37,7 +45,29 @@ Vocabulary Vocabulary::Build(std::istream &dump, const std::size_t minCount,
             ++minReduce;
             ++pruneRuns;
         }
+    };
+
+    if (threads == 1) {
+        PreparationDetail::ScanText(dump, profile, reporter, bool(options.onProgress), count);
+    } else if (pruneThreshold == 0) {
+        PreparationDetail::ProcessTextBlocks<Frequencies>(dump, profile, threads, reporter,
+            [](auto& block, auto& word) { ++block[std::move(word)]; },
+            [&](const auto& block) {
+                for (const auto& [word, occurrences] : block) {
+                    frequencies[word] += occurrences;
+                    rawTokens += occurrences;
+                }
+            });
+    } else {
+        PreparationDetail::ProcessTextBlocks<std::vector<std::string>>(dump, profile, threads, reporter,
+            [](auto& block, auto& word) { block.push_back(std::move(word)); },
+            [&](const auto& block) {
+                for (const auto& word : block) {
+                    count(word);
+                }
+            });
     }
+    reporter.phase(PreparationPhase::FormingVocabulary);
 
     if (stats != nullptr) {
         stats->pruneRuns = pruneRuns;

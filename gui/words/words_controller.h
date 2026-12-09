@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ostream>
 
 Q_DECLARE_METATYPE(Words::TrainProgress)
@@ -34,6 +35,7 @@ public:
         bool busy = false;              // any worker operation in flight
         bool training = false;          // ... and that operation is training
         QString busyLabel;
+        std::optional<Words::PreparationProgress> preparationProgress;
 
         bool hasVocabulary = false;
         bool hasCorpus = false;
@@ -59,6 +61,7 @@ public:
         QString similarityPath;
 
         std::size_t minCount = 5;
+        std::size_t preparationThreads = 1;
         Words::CorpusStorage corpusStorage = Words::CorpusStorage::Auto;
         Words::WordsConfig config;
         std::size_t scoreColumn = 2;
@@ -80,6 +83,7 @@ public:
     // loop through setValue -> valueChanged -> infoUpdated. See docs/gui.md.
     void setConfig(const Words::WordsConfig& value);
     void setMinCount(std::size_t value);
+    void setPreparationThreads(std::size_t value);
     void setCorpusStorage(Words::CorpusStorage value);
     void setEvaluateParams(std::size_t scoreColumn, std::size_t restrictTo, std::size_t threads);
 
@@ -122,6 +126,7 @@ signals:
 private:
     std::ostream& out();
     void runTask(const QString& label, bool isTraining, std::function<void()> task);
+    Words::PreparationCallback nextPreparationCallback();
     bool requireIndex();
     void runQuery(const std::function<void()>& query);
 
@@ -129,6 +134,8 @@ private:
     std::atomic<bool> busyFlag{false};
     std::atomic<bool> trainingFlag{false};
     QString busyLabel;   // GUI thread only
+    std::size_t taskGeneration = 0;
+    std::optional<Words::PreparationProgress> preparationProgress;
 
     ModeSettings settings;
     std::ostream* logger = nullptr;
@@ -141,6 +148,7 @@ private:
     QString similarityPath;
 
     std::size_t minCount = 5;
+    std::size_t preparationThreads = 1;
     Words::CorpusStorage corpusStorage = Words::CorpusStorage::Auto;
     Words::WordsConfig config;
     std::size_t scoreColumn = 2;
@@ -151,6 +159,7 @@ private:
     Words::Trainer trainer;
     bool useRussianMorphology = false;
 
+    QString vocabularySourcePath;
     std::shared_ptr<const Words::Vocabulary> vocabulary;
     std::shared_ptr<const Words::Corpus> corpus;
     std::shared_ptr<const Words::Embeddings> embeddings;   // composed: the only thing worth saving

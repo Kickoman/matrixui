@@ -1,6 +1,7 @@
 #include "gui/words/words_controller.h"
 
 #include "core/lib/file_stream.h"
+#include "core/lib/staged_output.h"
 #include "core/words/config_json.h"
 #include "core/words/error.h"
 #include "core/words/data/subwords.h"
@@ -61,6 +62,7 @@ WordsController::Info WordsController::getInfo() const
     info.busy = busyFlag.load(std::memory_order_relaxed);
     info.training = trainingFlag.load(std::memory_order_relaxed);
     info.busyLabel = busyLabel;
+    info.preparationProgress = preparationProgress;
 
     info.hasVocabulary = vocabulary != nullptr;
     info.hasCorpus = corpus != nullptr;
@@ -94,6 +96,7 @@ WordsController::Info WordsController::getInfo() const
     info.similarityPath = similarityPath;
 
     info.minCount = minCount;
+    info.preparationThreads = preparationThreads;
     info.corpusStorage = corpusStorage;
     info.config = config;
     info.scoreColumn = scoreColumn;
@@ -135,6 +138,9 @@ void WordsController::loadSettings()
     similarityPath = settings.getValue("similarity_path", {}).toString();
 
     minCount = settings.getValue("min_count", 5).toULongLong();
+    bool validThreads = false;
+    const auto threads = settings.getValue("preparation_threads", 1).toULongLong(&validThreads);
+    preparationThreads = validThreads && threads <= Words::MaxPreparationThreads ? threads : 1;
     corpusStorage = CorpusStorageFromName(settings.getValue("corpus_storage", "auto").toString());
     scoreColumn = settings.getValue("score_column", 2).toULongLong();
     restrictTo = settings.getValue("restrict_to", 30000).toULongLong();
@@ -163,6 +169,7 @@ void WordsController::saveSettings()
     settings.setValue("similarity_path", similarityPath);
 
     settings.setValue("min_count", static_cast<quint64>(minCount));
+    settings.setValue("preparation_threads", static_cast<quint64>(preparationThreads));
     settings.setValue("corpus_storage",
                       QString::fromUtf8(Words::CorpusStorageName(corpusStorage).data(),
                                         Words::CorpusStorageName(corpusStorage).size()));
@@ -176,6 +183,7 @@ void WordsController::saveSettings()
 
 void WordsController::setConfig(const Words::WordsConfig& value) { config = value; }
 void WordsController::setMinCount(const std::size_t value) { minCount = value; }
+void WordsController::setPreparationThreads(const std::size_t value) { preparationThreads = value; }
 
 void WordsController::setCorpusStorage(const Words::CorpusStorage value) { corpusStorage = value; }
 
@@ -208,12 +216,14 @@ void WordsController::runTask(const QString& label, const bool isTraining, std::
     busyFlag.store(true, std::memory_order_relaxed);
     trainingFlag.store(isTraining, std::memory_order_relaxed);
     busyLabel = label;
+    const auto generation = ++taskGeneration;
+    preparationProgress.reset();
     emit infoUpdated();
 
     internalRunner = new QThread(this);
     connect(internalRunner, &QThread::finished, internalRunner, &QObject::deleteLater);
     connect(internalRunner, &QThread::finished, this, &WordsController::infoUpdated);
-    connect(internalRunner, &QThread::started, [this, label, task = std::move(task)] {
+    connect(internalRunner, &QThread::started, [this, label, generation, task = std::move(task)] {
         try {
             task();
         } catch (const Words::Error& error) {
@@ -223,11 +233,30 @@ void WordsController::runTask(const QString& label, const bool isTraining, std::
         }
         trainingFlag.store(false, std::memory_order_relaxed);
         busyFlag.store(false, std::memory_order_relaxed);
-        QMetaObject::invokeMethod(this, [this] { busyLabel.clear(); });
+        QMetaObject::invokeMethod(this, [this, generation] {
+            if (taskGeneration == generation) {
+                busyLabel.clear();
+                preparationProgress.reset();
+            }
+        });
         QThread::currentThread()->quit();
     });
     internalRunner->start();
 }
+
+Words::PreparationCallback WordsController::nextPreparationCallback()
+{
+    const auto generation = taskGeneration + 1;
+    return [this, generation](const Words::PreparationProgress& event) {
+        QMetaObject::invokeMethod(this, [this, generation, event] {
+            if (taskGeneration == generation) {
+                preparationProgress = event;
+                emit infoUpdated();
+            }
+        });
+    };
+}
+
 
 void WordsController::requestStop()
 {
@@ -261,20 +290,29 @@ void WordsController::buildVocabulary(const Words::TextProfile profile)
     const auto dump = dumpPath.toStdString();
     const auto target = vocabularyPath.toStdString();
     const auto count = minCount;
-    runTask("Building vocabulary", false, [this, dump, target, count, profile] {
+    const auto threads = preparationThreads;
+    const auto progress = nextPreparationCallback();
+    runTask("Building vocabulary", false, [this, dump, target, count, profile, threads, progress] {
+        const Words::PreparationOptions options{threads, Io::RegularFileSize(dump), progress};
+        const Io::StagedOutput staged(target, {dump});
         auto built = std::make_shared<const Words::Vocabulary>(
-            Io::ReadFile(dump, [count, profile](std::istream& in) {
+            Io::ReadFile(dump, [&](std::istream& in) {
                 return Words::Vocabulary::Build(in, count, Words::Vocabulary::DefaultPruneThreshold,
-                                                nullptr, profile);
+                                                nullptr, profile, options);
             }));
-        Io::WriteFile(target, [&built](std::ostream& file) {
+        const Words::PreparationReporter reporter(options);
+        reporter.phase(Words::PreparationPhase::WritingVocabulary);
+        Io::WriteClosedFile(staged.path(), [&built](std::ostream& file) {
             Words::Vocabulary::Save(file, *built);
         }, std::ios::binary);
+        staged.publish();
+        reporter.phase(Words::PreparationPhase::Complete);
         out() << "Vocabulary: " << built->getSize() << " words, kept "
               << built->getKeptTokens() << " of " << built->getRawTokens()
               << " tokens; saved to " << target << std::endl;
-        QMetaObject::invokeMethod(this, [this, built] {
+        QMetaObject::invokeMethod(this, [this, built, target] {
             vocabulary = built;
+            vocabularySourcePath = QString::fromStdString(target);
             if (corpus) {
                 corpus.reset();
                 out() << "The corpus was encoded with the previous vocabulary -- "
@@ -297,8 +335,9 @@ void WordsController::loadVocabulary()
             Io::ReadFile(path, [](std::istream& in) { return Words::Vocabulary::Load(in); },
                          std::ios::binary));
         out() << "Vocabulary: " << loaded->getSize() << " words." << std::endl;
-        QMetaObject::invokeMethod(this, [this, loaded] {
+        QMetaObject::invokeMethod(this, [this, loaded, path] {
             vocabulary = loaded;
+            vocabularySourcePath = QString::fromStdString(path);
             if (corpus) {
                 corpus.reset();
                 out() << "The corpus may not match the newly loaded vocabulary -- "
@@ -319,14 +358,23 @@ void WordsController::buildCorpus()
     const auto target = corpusPath.toStdString();
     auto vocab = vocabulary;
     const auto storage = corpusStorage;
-    runTask("Building corpus", false, [this, dump, target, vocab, storage] {
+    const auto threads = preparationThreads;
+    const auto vocabularySource = vocabularySourcePath.toStdString();
+    const auto progress = nextPreparationCallback();
+    runTask("Building corpus", false, [this, dump, target, vocab, vocabularySource, storage, threads, progress] {
+        const Words::PreparationOptions options{threads, Io::RegularFileSize(dump), progress};
         vocab->requireTextProfile();
-        Io::WriteFile(target, [&](std::ostream& file) {
+        const Io::StagedOutput staged(target, {dump, vocabularySource});
+        Io::WriteClosedFile(staged.path(), [&](std::ostream& file) {
             Io::ReadFile(dump, [&](std::istream& in) {
-                Words::EncodeCorpusToStream(in, *vocab, file);
+                Words::EncodeCorpusToStream(in, *vocab, file, Words::DefaultCorpusBufferTokens, options);
             });
         }, std::ios::binary);
-        auto built = std::make_shared<const Words::Corpus>(Words::Corpus::Open(target, storage));
+        const Words::PreparationReporter reporter(options);
+        reporter.phase(Words::PreparationPhase::OpeningCorpus);
+        auto built = std::make_shared<const Words::Corpus>(Words::Corpus::Open(staged.path(), storage));
+        staged.publish();
+        reporter.phase(Words::PreparationPhase::Complete);
         out() << "Corpus: " << built->size() << " tokens ("
               << Words::CorpusStorageName(built->getStorage()) << "); saved to " << target << std::endl;
         QMetaObject::invokeMethod(this, [this, built] {

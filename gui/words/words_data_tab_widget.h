@@ -39,6 +39,7 @@ private:
     QLabel* corpusLabel = nullptr;
     QLabel* embeddingsLabel = nullptr;
     QSpinBox* minCountSpin = nullptr;
+    QSpinBox* preparationThreadsSpin = nullptr;
     QComboBox* textProfileCombo = nullptr;
     QComboBox* corpusStorageCombo = nullptr;
     WordsTrainConfigWidget* configWidget = nullptr;
