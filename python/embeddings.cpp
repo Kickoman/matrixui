@@ -1,6 +1,8 @@
 #include "core/lib/file_stream.h"
 #include "core/words/data/vocabulary.h"
 #include "core/words/query/queries.h"
+#include "core/words/query/word_lookup.h"
+#include "core/words/error.h"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -32,12 +34,20 @@ class EmbeddingModel {
 public:
     static EmbeddingModel Load(
         const std::filesystem::path& vocabularyPath, const std::filesystem::path& embeddingsPath,
-        const std::optional<std::filesystem::path>& subwordsPath
+        const std::optional<std::filesystem::path>& subwordsPath, const std::string& morphology
     ) {
         auto vocabulary = Io::ReadFile(vocabularyPath, Words::Vocabulary::Load, std::ios::binary);
         auto index = Io::ReadFile(embeddingsPath, Words::EmbeddingIndex::Load, std::ios::binary);
         if (vocabulary.getSize() != index.getWords()) {
             throw Io::Error("Embeddings and vocabulary have a different number of rows");
+        }
+
+        bool useRussianMorphology = false;
+        try {
+            useRussianMorphology = Words::ParseQueryMorphology(morphology);
+            Words::RequireQueryMorphology(vocabulary, useRussianMorphology);
+        } catch (const Words::ConfigError& error) {
+            throw std::invalid_argument(error.what());
         }
 
         std::optional<Words::SubwordVectors> subwords;
@@ -48,7 +58,8 @@ public:
             }
         }
 
-        return EmbeddingModel(std::move(vocabulary), std::move(index), std::move(subwords));
+        return EmbeddingModel(std::move(vocabulary), std::move(index), std::move(subwords),
+                              useRussianMorphology);
     }
 
     std::size_t dimension() const { return index.getDim(); }
@@ -56,12 +67,13 @@ public:
     bool hasSubwords() const { return subwords.has_value(); }
 
     py::array_t<Words::TFloat> vector(const std::string& word) const {
+        const auto resolved = Words::ResolveQueryWord(vocabulary, word, useRussianMorphology);
         std::vector<Words::TFloat> composed;
         std::span<const Words::TFloat> values;
-        if (const auto id = vocabulary.getId(word)) {
-            values = {index.getNormalized().row(*id), dimension()};
-        } else if (subwords) {
-            composed = Words::Normalized(subwords->compose(word));
+        if (resolved.id) {
+            values = {index.getNormalized().row(*resolved.id), dimension()};
+        } else if (subwords && resolved.subwordToken) {
+            composed = Words::Normalized(subwords->compose(*resolved.subwordToken));
             values = composed;
         }
         if (values.empty()) {
@@ -74,23 +86,23 @@ public:
     }
 
     NamedScores nearest(const std::string& word, const std::size_t topK) const {
-        if (subwords && !vocabulary.getId(word)) {
-            const auto report = Words::QuerySubwordNeighbours(index, *subwords, word, topK);
-            return namedNeighbours(report.status, report.neighbours);
+        const auto report = Words::QueryNeighbours(vocabulary, index, word, topK, useRussianMorphology);
+        if (!report.status.ok && subwords && report.subwordToken) {
+            const auto oov = Words::QuerySubwordNeighbours(index, *subwords, *report.subwordToken, topK);
+            return namedNeighbours(oov.status, oov.neighbours);
         }
-        const auto report = Words::QueryNeighbours(vocabulary, index, word, topK);
         return namedNeighbours(report.status, report.neighbours);
     }
 
     NamedScores analogy(
         const std::string& a, const std::string& b, const std::string& c, const std::size_t topK
     ) const {
-        const auto report = Words::QueryAnalogy(vocabulary, index, a, b, c, topK);
+        const auto report = Words::QueryAnalogy(vocabulary, index, a, b, c, topK, useRussianMorphology);
         return namedNeighbours(report.status, report.neighbours);
     }
 
     EmbeddingExpressionResult expression(const std::string& text, const std::size_t topK) const {
-        const auto report = Words::QueryExpression(vocabulary, index, text, topK);
+        const auto report = Words::QueryExpression(vocabulary, index, text, topK, useRussianMorphology);
         EmbeddingExpressionResult result;
         result.cosAdd = namedNeighbours(report.status, report.cosAdd);
         result.cosMul.reserve(report.cosMul.size());
@@ -102,8 +114,10 @@ public:
 
 private:
     EmbeddingModel(
-        Words::Vocabulary vocabulary, Words::EmbeddingIndex index, std::optional<Words::SubwordVectors> subwords
-    ) : vocabulary(std::move(vocabulary)), index(std::move(index)), subwords(std::move(subwords)) {}
+        Words::Vocabulary vocabulary, Words::EmbeddingIndex index, std::optional<Words::SubwordVectors> subwords,
+        bool useRussianMorphology
+    ) : vocabulary(std::move(vocabulary)), index(std::move(index)), subwords(std::move(subwords)),
+        useRussianMorphology(useRussianMorphology) {}
 
     NamedScores namedNeighbours(
         const Words::QueryStatus& status, const std::vector<Words::Neighbour>& neighbours
@@ -122,6 +136,7 @@ private:
     Words::Vocabulary vocabulary;
     Words::EmbeddingIndex index;
     std::optional<Words::SubwordVectors> subwords;
+    bool useRussianMorphology;
 };
 
 }  // namespace
@@ -135,7 +150,8 @@ void BindEmbeddings(py::module_& module) {
 
     py::class_<EmbeddingModel>(module, "EmbeddingModel")
         .def_static("load", &EmbeddingModel::Load, py::arg("vocabulary"), py::arg("embeddings"),
-                    py::kw_only(), py::arg("subwords") = py::none(), ReleaseGil())
+                    py::kw_only(), py::arg("subwords") = py::none(),
+                    py::arg("morphology") = "auto", ReleaseGil())
         .def_property_readonly("dimension", &EmbeddingModel::dimension)
         .def_property_readonly("vocabulary_size", &EmbeddingModel::vocabularySize)
         .def_property_readonly("has_subwords", &EmbeddingModel::hasSubwords)

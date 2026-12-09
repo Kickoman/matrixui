@@ -25,6 +25,62 @@ MatrixGui_words train    --vocabulary built.voc --corpus built.cor --output-file
 MatrixGui_words neighbours --vocabulary built.voc --embeddings emb.bin --word king
 ```
 
+## Russian embeddings
+
+Use a UTF-8 dump. Select a text profile when inspecting the dump or building
+its vocabulary.
+
+| Profile | Preparation |
+|---|---|
+| `raw` | Read whitespace-delimited tokens as supplied. This is the default. |
+| `ru-surface-v1` | Separate common punctuation and lowercase Russian letters. Keep word-internal hyphens and numeric separators. |
+| `ru-lemma-v1` | Use the same tokenization and replace forms with the dictionary lemma when they resolve to one lexeme. |
+
+```bash
+MatrixGui_words analyze --word стали
+MatrixGui_words inspect --input-file ru.txt --text-profile ru-lemma-v1
+MatrixGui_words buildvoc --input-file ru.txt --text-profile ru-lemma-v1 --output-file ru.voc
+MatrixGui_words buildcor --input-file ru.txt --vocabulary ru.voc --output-file ru.cor
+MatrixGui_words train --vocabulary ru.voc --corpus ru.cor --output-file ru.emb
+MatrixGui_words neighbours --vocabulary ru.voc --embeddings ru.emb --word машинами
+```
+
+With a lemma profile, `машина`, `машиной` and `машинами` contribute to the
+same frequency and vector. Ambiguous forms such as `стали` and unknown words
+retain their surface form after tokenization and lowercasing. The dictionary
+can return spellings such as `елка` for `ёлками`. The `analyze` command
+prints the selected token and each dictionary analysis with its lexeme ID
+and grammar codes.
+
+The vocabulary records its profile and, for `ru-lemma-v1`, the dictionary
+revision. `buildcor` uses that profile automatically. Keep the vocabulary,
+corpus, embeddings and optional `.sub` from the same run together. Use a
+MatrixUI build with the matching dictionary revision for preparing a corpus
+or querying a lemma model.
+
+In Qt, open **Words → Data & Training** and select **Text profile** before
+using **Inspect dump** or **Build vocabulary**. The vocabulary label shows
+the profile of the currently loaded vocabulary. **Build corpus** uses that
+profile. The `ru-lemma-v1` option is available in builds with Russian
+morphology enabled.
+
+Interactive queries automatically use the profile from the vocabulary.
+For an existing model, pass `--morphology ru` to `neighbours`, `expression`,
+`oddone` or `axis`. In Qt, load the vocabulary and embeddings in Explore
+and use the Russian morphology checkbox for vocabularies without a lemma
+profile. An exact match wins over a dictionary candidate. If the query still
+has no vocabulary row, `neighbours` can compose a vector from the matching
+`.sub` file using the model's token representation.
+
+Compare the two Russian profiles with the same corpus and training parameters.
+A surface model with `--buckets` enabled is a third baseline. Inspect vocabulary
+size and the share of encoded tokens retained after `--min-count`. Run
+`evaluate --similarity` over the same examples present in all models, with
+each benchmark word expressed in the model's vocabulary. Track coverage
+separately. For morphology-sensitive analogies, count cases where distinct
+forms resolve to a single key. Use a surface corpus to train Markov models
+that should generate inflected text.
+
 ## Module layout
 
 | Directory | Contains | Reference |

@@ -105,6 +105,67 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             without_subwords.vector("kings")
 
+    def test_russian_profiles_and_legacy_lookup(self):
+        diagnostic = subprocess.run(
+            [WORDS, "analyze", "--word", "стали"], capture_output=True, encoding="utf-8"
+        )
+        if "BUILD_RUS_MORPH=ON" in diagnostic.stderr:
+            self.skipTest("Russian dictionary disabled at build time")
+        diagnostic.check_returncode()
+        self.assertIn("Token: стали", diagnostic.stdout)
+        self.assertIn("Dictionary analyses: 2", diagnostic.stdout)
+
+        text = self.workdir / "russian.txt"
+        text.write_text("машина машиной сталь трактор дорога колесо\n" * 60, encoding="utf-8")
+        for profile in ("raw", "ru-surface-v1", "ru-lemma-v1"):
+            with self.subTest(profile=profile):
+                vocabulary = self.workdir / f"{profile}.voc"
+                corpus = self.workdir / f"{profile}.cor"
+                embeddings = self.workdir / f"{profile}.emb"
+                run(WORDS, "buildvoc", "--input-file", text, "--min-count", 1,
+                    "--text-profile", profile, "--output-file", vocabulary)
+                run(WORDS, "buildcor", "--input-file", text, "--vocabulary", vocabulary,
+                    "--output-file", corpus)
+                run(WORDS, "train", "--corpus", corpus, "--vocabulary", vocabulary,
+                    "--output-file", embeddings, "--dim", 8, "--epochs", 1, "--threads", 1,
+                    "--sample", 0, "--buckets", 64)
+                query_flags = ()
+                model = EmbeddingModel.load(vocabulary, embeddings)
+                if profile != "ru-lemma-v1":
+                    with self.assertRaises(ValueError):
+                        model.nearest("машинами")
+                    with self.assertRaises(ValueError):
+                        model.vector("машинами")
+                    exact_vector = model.vector("машиной")
+                    if profile == "ru-surface-v1":
+                        np.testing.assert_array_equal(model.vector("МАШИНА!"), model.vector("машина"))
+                    model = EmbeddingModel.load(vocabulary, embeddings, morphology="ru")
+                    np.testing.assert_array_equal(model.vector("машиной"), exact_vector)
+                    query_flags = ("--morphology", "ru")
+                np.testing.assert_array_equal(model.vector("машинами"), model.vector("машина"))
+                reference = run(WORDS, "neighbours", "--word", "машинами", "--count", 2,
+                                "--vocabulary", vocabulary, "--embeddings", embeddings, *query_flags)
+                self.assertIn("машинами -> машина", reference)
+                scores = model.nearest("машинами", top_k=2)
+                self.assertEqual([(word, f"{score:.4f}") for word, score in scores],
+                                 [tuple(line.split()) for line in reference.splitlines()[-2:]])
+                self.assertTrue(model.expression("машинами + сталь", top_k=2).cos_add)
+                if profile != "ru-lemma-v1":
+                    self.assertIn("машиной (id", run(
+                        WORDS, "neighbours", "--word", "машиной", "--vocabulary", vocabulary,
+                        "--embeddings", embeddings, *query_flags))
+                else:
+                    with_subwords = EmbeddingModel.load(
+                        vocabulary, embeddings, subwords=embeddings.with_suffix(".emb.sub"))
+                    self.assertEqual(with_subwords.nearest("машинами"), with_subwords.nearest("машина"))
+                    word = "КВАНТОТОСТЕРАМИ!"
+                    vector = with_subwords.vector(word)
+                    np.testing.assert_array_equal(vector, with_subwords.vector("квантотостерами"))
+                    neighbour, score = with_subwords.nearest(word, top_k=1)[0]
+                    self.assertAlmostEqual(float(vector @ with_subwords.vector(neighbour)), score, places=6)
+                    with self.assertRaises(ValueError):
+                        with_subwords.vector("машина сталь")
+
     def test_classifier_matches_cli(self):
         fixture_dir = GOLDEN / "classifier" / "fixtures"
         weights = fixture_dir / "network.wgt"

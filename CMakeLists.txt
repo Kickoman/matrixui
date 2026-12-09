@@ -25,6 +25,15 @@ option(BUILD_TESTS "Build unit tests" ON)
 option(BUILD_SHARED_LIBS "Build the matrixgui libraries as shared objects" OFF)
 option(BUILD_PYTHON "Build the MatrixUI Python extension" OFF)
 
+set(rus_morph_default ON)
+if(CMAKE_CROSSCOMPILING)
+    set(rus_morph_default OFF)
+endif()
+option(BUILD_RUS_MORPH "Build the vendored Russian morphological dictionary" ${rus_morph_default})
+if(BUILD_RUS_MORPH AND CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+    message(FATAL_ERROR "BUILD_RUS_MORPH needs runnable dictionary generators. Set it to OFF or configure a cross-compiling emulator.")
+endif()
+
 set(MATRIXGUI_LIB_TYPE STATIC)
 if(BUILD_SHARED_LIBS)
     set(MATRIXGUI_LIB_TYPE SHARED)
@@ -50,6 +59,10 @@ target_include_directories(matrixgui_eigen SYSTEM INTERFACE ${PROJECT_SOURCE_DIR
 
 if(BUILD_TESTS)
     enable_testing()
+endif()
+
+if(BUILD_RUS_MORPH)
+    add_subdirectory(contrib/libmorph)
 endif()
 
 add_subdirectory(core)

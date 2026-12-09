@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/words/data/text_profile.h"
+
 #include <cstddef>
 #include <iosfwd>
 #include <string>
@@ -23,6 +25,7 @@ struct CorpusStatistics {
     std::vector<Entry> topByFrequency;
 };
 
-CorpusStatistics InspectDump(std::istream& dump, std::size_t topN = 15);
+CorpusStatistics InspectDump(std::istream& dump, std::size_t topN = 15,
+                             TextProfile profile = TextProfile::Raw);
 
 }  // namespace Words

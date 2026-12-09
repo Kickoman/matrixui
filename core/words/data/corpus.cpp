@@ -40,11 +40,13 @@ std::uint64_t ReadCorpusHeader(std::istream& in) {
 }
 
 TCorpus EncodeCorpus(std::istream &dump, const Vocabulary &vocabulary) {
+    vocabulary.requireTextProfile();
+    TextTokenReader tokens(dump, vocabulary.getTextProfile());
     TCorpus corpus;
     corpus.reserve(vocabulary.getKeptTokens());
 
     std::string word;
-    while (dump >> word) {
+    while (tokens.next(word)) {
         const auto id = vocabulary.getId(word);
         if (id.has_value()) {
             corpus.push_back(*id);
@@ -55,6 +57,8 @@ TCorpus EncodeCorpus(std::istream &dump, const Vocabulary &vocabulary) {
 
 std::uint64_t EncodeCorpusToStream(std::istream& dump, const Vocabulary& vocabulary,
                                    std::ostream& out, const std::size_t bufferTokens) {
+    vocabulary.requireTextProfile();
+    TextTokenReader tokens(dump, vocabulary.getTextProfile());
     WriteBinaryLE(out, CorpusMagic);
     WriteBinaryLE(out, CorpusVersion);
     WriteBinaryLE(out, std::uint64_t{0});
@@ -64,7 +68,7 @@ std::uint64_t EncodeCorpusToStream(std::istream& dump, const Vocabulary& vocabul
     std::uint64_t total = 0;
 
     std::string word;
-    while (dump >> word) {
+    while (tokens.next(word)) {
         const auto id = vocabulary.getId(word);
         if (!id.has_value()) {
             continue;

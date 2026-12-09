@@ -17,11 +17,13 @@ struct BuildVocabularyOptions {
     std::filesystem::path output;
     std::size_t minCount{5};
     std::size_t pruneThreshold{Words::Vocabulary::DefaultPruneThreshold};
+    std::string textProfile{"raw"};
 };
 
 struct InspectOptions {
     std::filesystem::path input;
     std::size_t topN{15};
+    std::string textProfile{"raw"};
 };
 
 struct LoadVocabularyOptions {
@@ -53,6 +55,7 @@ struct NeighboursOptions {
     std::filesystem::path subwords;
     std::string word;
     std::size_t count{10};
+    std::string morphology{"auto"};
 };
 
 struct MarkovSourceOptions {
@@ -90,12 +93,14 @@ struct ExpressionOptions {
     std::filesystem::path embeddings;
     std::string expression;
     std::size_t count{10};
+    std::string morphology{"auto"};
 };
 
 struct OddOneOptions {
     std::filesystem::path vocabulary;
     std::filesystem::path embeddings;
     std::string words;
+    std::string morphology{"auto"};
 };
 
 struct AxisOptions {
@@ -105,6 +110,7 @@ struct AxisOptions {
     std::string words;
     std::size_t restrictTo{30000};
     std::size_t count{10};
+    std::string morphology{"auto"};
 };
 
 }  // namespace WordsCli
