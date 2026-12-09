@@ -8,6 +8,7 @@
 
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <QSplitter>
 
 WordsModeWidget::WordsModeWidget(QWidget* parent)
     : ModeWidget("Words", parent)
@@ -25,10 +26,13 @@ WordsModeWidget::WordsModeWidget(QWidget* parent)
     tabs->addTab(evaluateTab, "Evaluate");
 
     // The terminal sits below the tabs: shared by all three and always visible.
-    auto* root = new QVBoxLayout();
-    root->addWidget(tabs, 1);
+    auto* main = new QVBoxLayout();
+    auto* root = new QSplitter();
+    root->setOrientation(Qt::Orientation::Vertical);
+    root->addWidget(tabs);
     root->addWidget(terminal);
-    setLayout(root);
+    main->addWidget(root);
+    setLayout(main);
 }
 
 WordsModeWidget::~WordsModeWidget()
