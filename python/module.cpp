@@ -1,6 +1,7 @@
 #include "core/functions/applier.h"
 #include "core/lib/file_stream.h"
 #include "core/lib/random.h"
+#include "core/words/data/text_profile.h"
 #include "core/words/error.h"
 #include "core/words/markov/model.h"
 #include "core/words/report/markov_report.h"
@@ -9,12 +10,16 @@
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace py = pybind11;
 
@@ -24,6 +29,24 @@ void BindEmbeddings(py::module_& module);
 void BindNeural(py::module_& module);
 
 namespace {
+
+std::vector<std::string> RussianLemmas(const std::string& word) {
+    std::istringstream input(word);
+    Words::TextTokenReader tokens(input, Words::TextProfile::RussianSurface);
+    std::string surface;
+    std::string extra;
+    if (!tokens.next(surface) || tokens.next(extra)) {
+        throw std::invalid_argument("russian_lemmas expects one token");
+    }
+
+    std::vector<std::string> lemmas;
+    for (auto& analysis : Words::AnalyzeRussian(surface)) {
+        if (std::ranges::find(lemmas, analysis.lemma) == lemmas.end()) {
+            lemmas.push_back(std::move(analysis.lemma));
+        }
+    }
+    return lemmas;
+}
 
 Words::MarkovGenerationReport GenerateMarkov(
     const Words::MarkovModel& model, const std::uint64_t seed, const std::size_t maxTokens,
@@ -108,8 +131,11 @@ void BindFunctions(py::module_& module) {
 }  // namespace MatrixGuiPython
 
 PYBIND11_MODULE(_core, module) {
-    module.doc() = "Native MatrixUI model loading and inference.";
+    module.doc() = "Native MatrixUI inference and Russian morphology.";
     py::register_local_exception<Io::Error>(module, "ModelLoadError", PyExc_OSError);
+    module.def("russian_lemmas", &MatrixGuiPython::RussianLemmas, py::arg("word"),
+               "Return the distinct dictionary lemmas of one Russian word.",
+               py::call_guard<py::gil_scoped_release>());
 
     MatrixGuiPython::BindMarkov(module);
     MatrixGuiPython::BindEmbeddings(module);
