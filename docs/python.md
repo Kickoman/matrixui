@@ -93,6 +93,22 @@ no available vector, it raises `ValueError`.
 with analogy shape and is an empty list for other expressions. Omit
 `subwords` for models trained without n-grams.
 
+## Look up Russian lemmas
+
+`russian_lemmas` uses libmorph directly through Core. It takes one word and
+returns the distinct dictionary lemmas as a list, without loading a model.
+
+```python
+from matrixui import russian_lemmas
+
+print(russian_lemmas("машинами"))  # ['машина']
+print(russian_lemmas("стали"))    # ['сталь', 'стать']
+```
+
+An unrecognized word returns an empty list. Input that yields zero or
+multiple tokens raises `ValueError`. The function requires a build with
+`BUILD_RUS_MORPH=ON` and raises `RuntimeError` when the dictionary is disabled.
+
 ## Run a classifier
 
 Load a classifier's `.wgt` file. `predict` takes one flat feature vector and

@@ -16,6 +16,7 @@ from matrixui import (
     MarkovModel,
     MarkovStopReason,
     ModelLoadError,
+    russian_lemmas,
 )
 
 
@@ -104,6 +105,21 @@ class ModelTests(unittest.TestCase):
         without_subwords = EmbeddingModel.load(self.vocabulary, self.embeddings)
         with self.assertRaises(ValueError):
             without_subwords.vector("kings")
+
+    def test_russian_lemmas(self):
+        try:
+            lemmas = russian_lemmas("стали")
+        except RuntimeError as error:
+            if "BUILD_RUS_MORPH=ON" in str(error):
+                self.skipTest("Russian dictionary disabled at build time")
+            raise
+
+        self.assertCountEqual(lemmas, ["сталь", "стать"])
+        self.assertEqual(russian_lemmas(" МАШИНАМИ! "), ["машина"])
+        self.assertEqual(russian_lemmas("квантотостерами"), [])
+        for text in ("", "машинами стали"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                russian_lemmas(text)
 
     def test_russian_profiles_and_legacy_lookup(self):
         diagnostic = subprocess.run(

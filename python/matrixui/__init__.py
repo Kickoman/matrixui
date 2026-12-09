@@ -1,4 +1,4 @@
-"""Use prepared MatrixUI models from Python."""
+"""Use prepared MatrixUI models and Russian morphology from Python."""
 
 from ._core import (
     Classifier,
@@ -12,6 +12,7 @@ from ._core import (
     MarkovStep,
     MarkovStopReason,
     ModelLoadError,
+    russian_lemmas,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "MarkovStep",
     "MarkovStopReason",
     "ModelLoadError",
+    "russian_lemmas",
 ]
